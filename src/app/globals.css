@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg-tertiary: #1e1f22;
+  --bg-secondary: #2b2d31;
+  --bg-primary: #313338;
+  --bg-floating: #111214;
+  --bg-modifier-hover: rgba(78, 80, 88, 0.16);
+  --bg-modifier-active: rgba(78, 80, 88, 0.24);
+  --bg-modifier-selected: rgba(78, 80, 88, 0.32);
+  --text-normal: #dbdee1;
+  --text-muted: #b5bac1;
+  --text-link: #00a8fc;
+  --header-primary: #f2f3f5;
+  --header-secondary: #b5bac1;
+  --interactive-normal: #b5bac1;
+  --interactive-hover: #dbdee1;
+  --interactive-active: #ffffff;
+  --brand: #5865f2;
+  --brand-hover: #4752c4;
+  --green: #23a55a;
+  --yellow: #f0b232;
+  --red: #f23f43;
+  --scrollbar-thin-thumb: #1a1b1e;
+  --scrollbar-thin-track: transparent;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  font-family:
+    "gg sans", "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background: var(--bg-primary);
+  color: var(--text-normal);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(88, 101, 242, 0.6);
+  color: #fff;
+}
+
+input,
+textarea,
+button,
+select {
+  font: inherit;
+}
+
+.discord-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.discord-scroll::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thin-thumb);
+  border-radius: 4px;
+}
+.discord-scroll::-webkit-scrollbar-track {
+  background: var(--scrollbar-thin-track);
+}
+
+.discord-scroll-wide::-webkit-scrollbar {
+  width: 12px;
+}
+.discord-scroll-wide::-webkit-scrollbar-thumb {
+  background: #1a1b1e;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 8px;
+}
+.discord-scroll-wide::-webkit-scrollbar-track {
+  background: #2e3035;
+}
+
+@keyframes discord-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.discord-pop {
+  animation: discord-pop 0.12s ease-out;
+}
+
+@keyframes discord-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.discord-fade-in {
+  animation: discord-fade-in 0.15s ease-out;
+}
