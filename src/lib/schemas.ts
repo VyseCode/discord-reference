@@ -135,3 +135,7 @@ export const threadCreateSchema = z.object({
   channelId: objectId,
   name: z.string().trim().min(1).max(100),
 }).strict();
+
+export const threadArchiveSchema = z.object({
+  archived: z.boolean(),
+}).strict();

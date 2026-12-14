@@ -61,6 +61,10 @@ export type Channel = {
   nsfw: boolean;
   slowmodeSeconds: number;
   parentThreadId: string | null;
+  archivedAt?: string | null;
+  createdById?: string | null;
+  participantIds?: string[];
+  lastActivityAt?: string | null;
 };
 
 export type Reaction = { emoji: string; userIds: string[] };
@@ -89,6 +93,7 @@ export type Message = {
   updatedAt?: string;
   author: MessageAuthor | null;
   replyPreview?: { id: string; content: string; authorName: string } | null;
+  threadArchived?: boolean;
 };
 
 export type FriendRow = {

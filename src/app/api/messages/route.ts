@@ -1,7 +1,7 @@
 import { connectDB } from "@/lib/db";
 import { ApiError, handleError, ok, readJson } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
-import { DM, Message, User } from "@/lib/models";
+import { Channel, DM, Message, User } from "@/lib/models";
 import { hasPermission } from "@/lib/permissions";
 import { getMemberPermissions } from "@/lib/permissions";
 import { messageCreateSchema, messageUpdateSchema, reactionSchema } from "@/lib/schemas";
@@ -29,6 +29,10 @@ export async function POST(request: Request) {
     const body = messageCreateSchema.parse(await readJson(request));
     await connectDB();
     const channel = await requireChannelAccess(body.channelId, session.userId);
+
+    if (channel.parentThreadId && channel.archivedAt) {
+      throw new ApiError("This thread is archived. Unarchive it to send messages.", 403);
+    }
 
     if (channel.serverId) {
       const { permissions } = await getMemberPermissions(
@@ -79,6 +83,15 @@ export async function POST(request: Request) {
 
     if (!channel.serverId) {
       await DM.findByIdAndUpdate(oid(body.channelId), { lastMessageAt: new Date() });
+    }
+
+    if (channel.parentThreadId) {
+      // Posting in a thread auto-joins the author as a participant and
+      // bumps last-activity for sidebar ordering.
+      await Channel.findByIdAndUpdate(oid(body.channelId), {
+        $addToSet: { participantIds: oid(session.userId) },
+        $set: { lastActivityAt: new Date() },
+      });
     }
 
     const author = await User.findById(session.userId)

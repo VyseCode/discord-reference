@@ -57,6 +57,12 @@ export type ChannelRecord = {
   nsfw: boolean;
   slowmodeSeconds: number;
   parentThreadId: Types.ObjectId | null;
+  // Thread-only fields (null/empty for regular channels). A thread is a
+  // Channel with parentThreadId set; these track its lifecycle.
+  archivedAt: Date | null;
+  createdById: Types.ObjectId | null;
+  participantIds: Types.ObjectId[];
+  lastActivityAt: Date | null;
 };
 
 export type CategoryRecord = {
@@ -205,10 +211,15 @@ const ChannelSchema = new Schema<ChannelRecord>(
     nsfw: { type: Boolean, default: false },
     slowmodeSeconds: { type: Number, default: 0, min: 0, max: 21600 },
     parentThreadId: { type: Schema.Types.ObjectId, ref: "Channel", default: null, index: true },
+    archivedAt: { type: Date, default: null },
+    createdById: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    participantIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
+    lastActivityAt: { type: Date, default: null },
   },
   commonOptions,
 );
 ChannelSchema.index({ serverId: 1, position: 1 });
+ChannelSchema.index({ parentThreadId: 1, archivedAt: 1, lastActivityAt: -1 });
 
 const reactionSchema = new Schema(
   {

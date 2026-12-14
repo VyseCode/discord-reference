@@ -12,12 +12,14 @@ export function MessageList({
   currentUserId,
   onChanged,
   onReply,
+  onCreateThread,
   channelName,
 }: {
   messages: Message[];
   currentUserId: string;
   onChanged: () => void;
   onReply: (message: Message) => void;
+  onCreateThread?: (message: Message) => void;
   channelName: string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -176,6 +178,17 @@ export function MessageList({
                   >
                     📌
                   </button>
+                  {onCreateThread && !message.threadId ? (
+                    <button
+                      type="button"
+                      className="rounded px-1.5 py-0.5 text-xs text-[#b5bac1] hover:bg-[#4e5058] hover:text-white"
+                      onClick={() => onCreateThread(message)}
+                      aria-label="Create thread from message"
+                      title="Create Thread"
+                    >
+                      🧵
+                    </button>
+                  ) : null}
                   {isMine ? (
                     <>
                       <button

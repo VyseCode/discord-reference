@@ -15,6 +15,7 @@ import {
   CreateCategoryModal,
   CreateChannelModal,
   CreateServerModal,
+  CreateThreadModal,
   InviteModal,
   JoinServerModal,
   MemberProfileModal,
@@ -46,6 +47,7 @@ type ModalState =
   | { kind: "delete-channel"; channel: Channel }
   | { kind: "delete-server" }
   | { kind: "leave-server" }
+  | { kind: "create-thread"; parent: Channel; initialName?: string }
   | null;
 
 export default function DiscordApp() {
@@ -167,7 +169,10 @@ export default function DiscordApp() {
       setActiveServerId(serverId);
       setView("server");
       const firstText =
-        data.channels.find((c) => c.type === "text" || c.type === "announcement") ??
+        data.channels.find(
+          (c) => !c.parentThreadId && (c.type === "text" || c.type === "announcement"),
+        ) ??
+        data.channels.find((c) => !c.parentThreadId) ??
         data.channels[0];
       if (firstText && firstText.type !== "voice") {
         setActiveChannelId(firstText.id);
@@ -286,6 +291,25 @@ export default function DiscordApp() {
     }
   }
 
+  async function archiveThread(thread: Channel, archived: boolean) {
+    setError("");
+    try {
+      await api(`/api/threads?id=${thread.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ archived }),
+      });
+      showToast(archived ? `Thread "${thread.name}" archived` : `Thread "${thread.name}" unarchived`);
+      await refreshBootstrap();
+      if (archived && activeChannelId === thread.id) {
+        setActiveChannelId(thread.parentThreadId);
+        setMessages([]);
+        setReplyTo(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not archive thread.");
+    }
+  }
+
   async function openDMFromMember(userId: string) {
     setModal(null);
     setView("home");
@@ -401,6 +425,8 @@ export default function DiscordApp() {
               onLeaveServer={() => setModal({ kind: "leave-server" })}
               onDeleteServer={() => setModal({ kind: "delete-server" })}
               onInvite={() => setModal({ kind: "invite" })}
+              onCreateThread={(parent) => setModal({ kind: "create-thread", parent })}
+              onArchiveThread={(thread, archived) => void archiveThread(thread, archived)}
             />
             <UserPanel user={user} onUserUpdated={setUser} onLogout={() => void handleLogout()} />
           </div>
@@ -507,7 +533,22 @@ export default function DiscordApp() {
               </p>
             ) : null}
 
-            {activeChannel?.type === "voice" ? (
+            {activeChannel?.parentThreadId && activeChannel.archivedAt ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#2b2d31] text-3xl">🧵</div>
+                <h2 className="text-xl font-bold text-white">{activeChannel.name}</h2>
+                <p className="max-w-md text-sm text-[#b5bac1]">
+                  This thread is archived. Its messages stay searchable, but no new messages can be sent until it is unarchived.
+                </p>
+                <button
+                  type="button"
+                  className="rounded bg-[#5865F2] px-4 py-2 text-sm font-medium text-white hover:bg-[#4752c4]"
+                  onClick={() => void archiveThread(activeChannel, false)}
+                >
+                  Unarchive Thread
+                </button>
+              </div>
+            ) : activeChannel?.type === "voice" ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
                 <div className="flex h-24 w-24 items-center justify-center rounded-full bg-[#2b2d31] text-4xl">🔊</div>
                 <h2 className="text-xl font-bold text-white">{activeChannel.name}</h2>
@@ -561,6 +602,15 @@ export default function DiscordApp() {
                   currentUserId={user.id}
                   onChanged={() => void loadMessages(activeChannel.id).catch(() => undefined)}
                   onReply={setReplyTo}
+                  onCreateThread={(message) => {
+                    if (!activeChannel.parentThreadId) {
+                      setModal({
+                        kind: "create-thread",
+                        parent: activeChannel,
+                        initialName: message.content.trim().slice(0, 60),
+                      });
+                    }
+                  }}
                   channelName={activeChannel.name}
                 />
                 <MessageInput
@@ -650,6 +700,21 @@ export default function DiscordApp() {
             setModal(null);
             await refreshBootstrap();
             showToast("Channel updated");
+          }}
+        />
+      ) : null}
+      {modal?.kind === "create-thread" ? (
+        <CreateThreadModal
+          parent={modal.parent}
+          initialName={modal.initialName}
+          onClose={() => setModal(null)}
+          onCreated={async (thread) => {
+            setModal(null);
+            await refreshBootstrap();
+            setActiveChannelId(thread.id);
+            setMessages([]);
+            setReplyTo(null);
+            showToast(`Thread "${thread.name}" created`);
           }}
         />
       ) : null}
