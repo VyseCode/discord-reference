@@ -23,6 +23,7 @@ import {
   type Permission,
 } from "@/lib/permissions";
 import { escapeRegex, oid, serialize, serializeMany } from "@/lib/serialize";
+import { serializePoll } from "@/lib/polls";
 
 export function requireObjectId(value: string | null, label = "record"): string {
   if (!value || !Types.ObjectId.isValid(value)) {
@@ -251,6 +252,81 @@ export async function deleteServerCascade(serverId: string) {
   ]);
 }
 
+const THREAD_PARENT_TYPES = ["text", "announcement", "forum"] as const;
+
+/**
+ * Create a thread (a Channel with parentThreadId set) under a parent
+ * text/announcement/forum channel. The caller must be a server member who
+ * can view the parent; posting auto-joins participants (see messages POST).
+ */
+export async function createThread(
+  parentChannelId: string,
+  userId: string,
+  name: string,
+) {
+  await connectDB();
+  const parent = await Channel.findById(parentChannelId);
+  if (!parent) throw new ApiError("Parent channel not found.", 404);
+  if (!parent.serverId) {
+    throw new ApiError("Threads can only be created in server channels.", 400);
+  }
+  if (parent.parentThreadId) {
+    throw new ApiError("Threads cannot be nested inside other threads.", 400);
+  }
+  if (!(THREAD_PARENT_TYPES as readonly string[]).includes(parent.type)) {
+    throw new ApiError("Threads can only be created in text, announcement, or forum channels.", 400);
+  }
+  await requireMembership(parent.serverId.toString(), userId);
+  const { permissions } = await getMemberPermissions(parent.serverId.toString(), userId);
+  if (!hasPermission(permissions, "VIEW_CHANNEL")) {
+    throw new ApiError("You do not have permission to view the parent channel.", 403);
+  }
+  const thread = await Channel.create({
+    seedKey: makeSeedKey("thread"),
+    serverId: parent.serverId,
+    categoryId: parent.categoryId ?? null,
+    type: "text",
+    name: name.trim(),
+    topic: "",
+    position: 0,
+    nsfw: parent.nsfw,
+    slowmodeSeconds: 0,
+    parentThreadId: parent._id,
+    archivedAt: null,
+    createdById: oid(userId),
+    participantIds: [oid(userId)],
+    lastActivityAt: new Date(),
+  });
+  return thread;
+}
+
+/**
+ * Archive/unarchive a thread. Allowed for the thread creator, the server
+ * owner, or members with MANAGE_MESSAGES.
+ */
+export async function setThreadArchived(threadId: string, userId: string, archived: boolean) {
+  await connectDB();
+  const thread = await Channel.findById(threadId);
+  if (!thread) throw new ApiError("Thread not found.", 404);
+  if (!thread.parentThreadId) throw new ApiError("That channel is not a thread.", 400);
+  if (!thread.serverId) throw new ApiError("Thread not found.", 404);
+  await requireMembership(thread.serverId.toString(), userId);
+  const server = await Server.findById(thread.serverId).lean();
+  const isOwner = server?.ownerId.toString() === userId;
+  const isCreator = thread.createdById?.toString() === userId;
+  let canModerate = false;
+  if (!isOwner && !isCreator) {
+    const { permissions } = await getMemberPermissions(thread.serverId.toString(), userId);
+    canModerate = hasPermission(permissions, "MANAGE_MESSAGES");
+  }
+  if (!isOwner && !isCreator && !canModerate) {
+    throw new ApiError("Only the thread creator or members with MANAGE_MESSAGES can archive this thread.", 403);
+  }
+  thread.archivedAt = archived ? new Date() : null;
+  await thread.save();
+  return thread;
+}
+
 export async function getServerBootstrap(serverId: string, userId: string) {
   await connectDB();
   const server = await Server.findById(serverId).lean();
@@ -269,6 +345,28 @@ export async function getServerBootstrap(serverId: string, userId: string) {
     Invite.find({ serverId: oid(serverId) }).sort({ createdAt: -1 }).lean(),
   ]);
 
+  // Thread activity: last message time per thread channel, used by the
+  // sidebar to show "active … ago" and to sort threads under their parent.
+  const threadIds = channels.filter((c) => c.parentThreadId).map((c) => c._id);
+  const threadActivity = new Map<string, Date>();
+  if (threadIds.length) {
+    const latest = await Message.aggregate<{ _id: Types.ObjectId; lastAt: Date }>([
+      { $match: { channelId: { $in: threadIds } } },
+      { $group: { _id: "$channelId", lastAt: { $max: "$createdAt" } } },
+    ]);
+    for (const row of latest) threadActivity.set(row._id.toString(), row.lastAt);
+  }
+  const channelsWithActivity = channels.map((c) => {
+    const base = serialize(c as never);
+    if (!c.parentThreadId) return base;
+    const createdAt = (c as unknown as { createdAt?: Date }).createdAt;
+    const activity = threadActivity.get(c._id.toString()) ?? c.lastActivityAt ?? createdAt;
+    return {
+      ...base,
+      lastActivityAt: activity ? new Date(activity).toISOString() : null,
+    };
+  });
+
   const userIds = [...new Set(members.map((m) => m.userId.toString()))];
   const users = await User.find({ _id: { $in: userIds } })
     .select("username discriminator displayName avatarColor bio status customStatus lastSeenAt")
@@ -282,7 +380,7 @@ export async function getServerBootstrap(serverId: string, userId: string) {
   return {
     server: serialize(server as never),
     categories: serializeMany(categories as never),
-    channels: serializeMany(channels as never),
+    channels: channelsWithActivity,
     roles: serializeMany(roles as never),
     members: members.map((m) => ({
       ...serialize(m as never),
@@ -320,7 +418,10 @@ export async function getChannelMessages(
   opts: { limit?: number; before?: string | null },
 ) {
   await connectDB();
-  await requireChannelAccess(channelId, userId);
+  const channel = await requireChannelAccess(channelId, userId);
+  // Archived threads are read-only: history stays searchable/readable, but
+  // the UI hides the composer (enforced again on POST).
+  const archived = Boolean(channel.parentThreadId && channel.archivedAt);
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 100);
   const filter: Record<string, unknown> = { channelId: oid(channelId) };
   if (opts.before && Types.ObjectId.isValid(opts.before)) {
@@ -352,8 +453,11 @@ export async function getChannelMessages(
     const author = authorById.get(m.authorId.toString());
     const reply = m.replyToId ? replyById.get(m.replyToId.toString()) : undefined;
     const replyAuthor = reply ? authorById.get(reply.authorId.toString()) : undefined;
+    const serialized = serialize(m as never);
     return {
-      ...serialize(m as never),
+      ...serialized,
+      poll: m.poll ? serializePoll(m.poll, userId) : null,
+      threadArchived: archived,
       author: author
         ? {
             id: author._id.toString(),

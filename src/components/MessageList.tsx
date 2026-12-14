@@ -3,21 +3,104 @@
 import { useEffect, useRef, useState } from "react";
 import { api, dayKey, formatDayLabel, formatTime } from "./api";
 import { Avatar } from "./Avatar";
-import type { Message } from "./types";
+import type { Message, Poll } from "./types";
 
 const QUICK_EMOJI = ["👍", "❤️", "😂", "🔥", "🎉", "👀"];
+
+function pollTimeLeft(poll: Poll): string {
+  if (poll.closed) return "Poll ended";
+  const ms = new Date(poll.endsAt).getTime() - Date.now();
+  if (ms <= 0) return "Poll ended";
+  const mins = Math.floor(ms / 60000);
+  if (mins < 60) return `${mins}m left`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h left`;
+  return `${Math.floor(hours / 24)}d left`;
+}
+
+function PollBlock({
+  poll,
+  isAuthor,
+  onVote,
+  onEnd,
+}: {
+  poll: Poll;
+  isAuthor: boolean;
+  onVote: (index: number) => void;
+  onEnd: () => void;
+}) {
+  const showResults = poll.closed || poll.totalVotes > 0;
+  return (
+    <div className="mt-1.5 max-w-md rounded-lg border border-[#3f4147] bg-[#2b2d31] p-3">
+      <div className="mb-2 flex items-center gap-2 text-[11px] font-bold tracking-wide text-[#b5bac1] uppercase">
+        <span>📊 Poll</span>
+        <span className="font-normal normal-case">{poll.allowMultiple ? "Multiple choice" : "Single choice"}</span>
+        <span className="ml-auto font-normal normal-case text-[#949ba4]">{pollTimeLeft(poll)}</span>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        {poll.options.map((option, index) => (
+          <button
+            key={index}
+            type="button"
+            disabled={poll.closed}
+            onClick={() => onVote(index)}
+            aria-pressed={option.votedByMe}
+            className={`relative overflow-hidden rounded-md border px-2.5 py-1.5 text-left text-sm ${
+              option.votedByMe
+                ? "border-[#5865F2] bg-[#5865F2]/20 text-white"
+                : "border-[#3f4147] bg-[#1e1f22] text-[#dbdee1] hover:border-[#949ba4]"
+            } ${poll.closed ? "cursor-not-allowed opacity-80" : ""}`}
+          >
+            {showResults ? (
+              <span
+                className="absolute inset-y-0 left-0 bg-[#5865F2]/25"
+                style={{ width: `${option.percent}%` }}
+                aria-hidden="true"
+              />
+            ) : null}
+            <span className="relative flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{option.label}</span>
+              {option.votedByMe ? <span aria-label="You voted for this">✓</span> : null}
+              {showResults ? (
+                <span className="shrink-0 text-xs font-semibold text-[#b5bac1]">
+                  {option.votes} · {option.percent}%
+                </span>
+              ) : null}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center gap-2 text-xs text-[#949ba4]">
+        <span>
+          {poll.totalVotes} vote{poll.totalVotes === 1 ? "" : "s"}
+        </span>
+        {isAuthor && !poll.closed ? (
+          <button
+            type="button"
+            onClick={onEnd}
+            className="ml-auto rounded bg-[#2b2d31] px-2 py-1 text-xs font-medium text-[#dbdee1] hover:bg-[#35373c] hover:text-white"
+          >
+            End poll
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export function MessageList({
   messages,
   currentUserId,
   onChanged,
   onReply,
+  onCreateThread,
   channelName,
 }: {
   messages: Message[];
   currentUserId: string;
   onChanged: () => void;
   onReply: (message: Message) => void;
+  onCreateThread?: (message: Message) => void;
   channelName: string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -64,6 +147,32 @@ export function MessageList({
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete.");
+    }
+  }
+
+  async function votePoll(messageId: string, optionIndex: number) {
+    setError("");
+    try {
+      await api(`/api/messages?id=${messageId}&action=poll-vote`, {
+        method: "PUT",
+        body: JSON.stringify({ optionIndex }),
+      });
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not vote.");
+    }
+  }
+
+  async function endPoll(messageId: string) {
+    setError("");
+    try {
+      await api(`/api/messages?id=${messageId}&action=poll-end`, {
+        method: "PUT",
+        body: JSON.stringify({}),
+      });
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not end poll.");
     }
   }
 
@@ -176,6 +285,17 @@ export function MessageList({
                   >
                     📌
                   </button>
+                  {onCreateThread && !message.threadId ? (
+                    <button
+                      type="button"
+                      className="rounded px-1.5 py-0.5 text-xs text-[#b5bac1] hover:bg-[#4e5058] hover:text-white"
+                      onClick={() => onCreateThread(message)}
+                      aria-label="Create thread from message"
+                      title="Create Thread"
+                    >
+                      🧵
+                    </button>
+                  ) : null}
                   {isMine ? (
                     <>
                       <button
@@ -271,6 +391,14 @@ export function MessageList({
                       ) : null}
                     </p>
                   )}
+                  {message.poll ? (
+                    <PollBlock
+                      poll={message.poll}
+                      isAuthor={isMine}
+                      onVote={(index) => void votePoll(message.id, index)}
+                      onEnd={() => void endPoll(message.id)}
+                    />
+                  ) : null}
                   {message.reactions.length > 0 ? (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {message.reactions.map((reaction) => {

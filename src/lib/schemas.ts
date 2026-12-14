@@ -65,10 +65,24 @@ export const channelUpdateSchema = z.object({
   slowmodeSeconds: z.coerce.number().int().min(0).max(21600).optional(),
 }).strict().refine((v) => Object.keys(v).length > 0, "Change at least one field.");
 
+export const pollCreateSchema = z.object({
+  options: z
+    .array(z.string().trim().min(1, "Poll options cannot be empty").max(80))
+    .min(2, "A poll needs at least 2 options")
+    .max(4, "A poll can have at most 4 options"),
+  allowMultiple: z.boolean().default(false),
+  durationHours: z.coerce.number().int().min(1).max(168).default(24),
+}).strict();
+
 export const messageCreateSchema = z.object({
   channelId: objectId,
   content: z.string().trim().min(1, "Message cannot be empty").max(4000),
   replyToId: objectId.nullable().optional(),
+  poll: pollCreateSchema.optional(),
+}).strict();
+
+export const pollVoteSchema = z.object({
+  optionIndex: z.coerce.number().int().min(0).max(3),
 }).strict();
 
 export const messageUpdateSchema = z.object({
@@ -134,4 +148,8 @@ export const voiceUpdateSchema = z.object({
 export const threadCreateSchema = z.object({
   channelId: objectId,
   name: z.string().trim().min(1).max(100),
+}).strict();
+
+export const threadArchiveSchema = z.object({
+  archived: z.boolean(),
 }).strict();
