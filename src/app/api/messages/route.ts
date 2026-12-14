@@ -4,7 +4,8 @@ import { requireSession } from "@/lib/auth";
 import { Channel, DM, Message, User } from "@/lib/models";
 import { hasPermission } from "@/lib/permissions";
 import { getMemberPermissions } from "@/lib/permissions";
-import { messageCreateSchema, messageUpdateSchema, reactionSchema } from "@/lib/schemas";
+import { messageCreateSchema, messageUpdateSchema, pollVoteSchema, reactionSchema } from "@/lib/schemas";
+import { applyPollVote, serializePoll } from "@/lib/polls";
 import { getChannelMessages, makeSeedKey, requireChannelAccess, requireObjectId } from "@/lib/services";
 import { oid, serialize } from "@/lib/serialize";
 
@@ -79,6 +80,14 @@ export async function POST(request: Request) {
       editedAt: null,
       pinned: false,
       reactions: [],
+      poll: body.poll
+        ? {
+            options: body.poll.options.map((label) => ({ label, userIds: [] })),
+            allowMultiple: body.poll.allowMultiple,
+            endsAt: new Date(Date.now() + body.poll.durationHours * 60 * 60 * 1000),
+            endedAt: null,
+          }
+        : null,
     });
 
     if (!channel.serverId) {
@@ -101,6 +110,7 @@ export async function POST(request: Request) {
       {
         message: {
           ...serialize(message),
+          poll: message.poll ? serializePoll(message.poll, session.userId) : null,
           author: author
             ? {
                 id: author._id.toString(),
@@ -175,11 +185,34 @@ export async function PUT(request: Request) {
     const url = new URL(request.url);
     const id = requireObjectId(url.searchParams.get("id"), "message");
     const action = url.searchParams.get("action");
-    const body = reactionSchema.parse(await readJson(request));
     await connectDB();
     const message = await Message.findById(id);
     if (!message) throw new ApiError("Message not found.", 404);
     await requireChannelAccess(message.channelId.toString(), session.userId);
+
+    if (action === "poll-vote" || action === "poll-end") {
+      if (!message.poll) throw new ApiError("That message is not a poll.", 400);
+      if (action === "poll-end") {
+        if (message.authorId.toString() !== session.userId) {
+          throw new ApiError("Only the poll author can end this poll.", 403);
+        }
+        if (!message.poll.endedAt) {
+          message.poll.endedAt = new Date();
+          await message.save();
+        }
+        return ok({ message: { ...serialize(message), poll: serializePoll(message.poll, session.userId) } });
+      }
+      const vote = pollVoteSchema.parse(await readJson(request));
+      message.poll.options = applyPollVote(
+        message.poll,
+        session.userId,
+        vote.optionIndex,
+      ) as typeof message.poll.options;
+      await message.save();
+      return ok({ message: { ...serialize(message), poll: serializePoll(message.poll, session.userId) } });
+    }
+
+    const body = reactionSchema.parse(await readJson(request));
 
     if (action === "pin") {
       if (!message.serverId) throw new ApiError("Pins are only available in servers.", 400);

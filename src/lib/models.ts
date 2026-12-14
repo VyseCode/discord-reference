@@ -72,6 +72,18 @@ export type CategoryRecord = {
   position: number;
 };
 
+export type PollOptionRecord = {
+  label: string;
+  userIds: Types.ObjectId[];
+};
+
+export type PollRecord = {
+  options: PollOptionRecord[];
+  allowMultiple: boolean;
+  endsAt: Date;
+  endedAt: Date | null;
+};
+
 export type MessageRecord = {
   seedKey: string;
   channelId: Types.ObjectId;
@@ -83,6 +95,7 @@ export type MessageRecord = {
   editedAt: Date | null;
   pinned: boolean;
   reactions: Array<{ emoji: string; userIds: Types.ObjectId[] }>;
+  poll: PollRecord | null;
 };
 
 export type FriendRecord = {
@@ -229,6 +242,24 @@ const reactionSchema = new Schema(
   { _id: false },
 );
 
+const pollOptionSchema = new Schema(
+  {
+    label: { type: String, required: true, trim: true, maxlength: 80 },
+    userIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
+  },
+  { _id: false },
+);
+
+const pollSchema = new Schema(
+  {
+    options: { type: [pollOptionSchema], default: [] },
+    allowMultiple: { type: Boolean, default: false },
+    endsAt: { type: Date, required: true },
+    endedAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
+
 const MessageSchema = new Schema<MessageRecord>(
   {
     seedKey: { type: String, required: true, unique: true, index: true },
@@ -241,6 +272,7 @@ const MessageSchema = new Schema<MessageRecord>(
     editedAt: { type: Date, default: null },
     pinned: { type: Boolean, default: false },
     reactions: { type: [reactionSchema], default: [] },
+    poll: { type: pollSchema, default: null },
   },
   commonOptions,
 );

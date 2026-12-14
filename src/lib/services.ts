@@ -23,6 +23,7 @@ import {
   type Permission,
 } from "@/lib/permissions";
 import { escapeRegex, oid, serialize, serializeMany } from "@/lib/serialize";
+import { serializePoll } from "@/lib/polls";
 
 export function requireObjectId(value: string | null, label = "record"): string {
   if (!value || !Types.ObjectId.isValid(value)) {
@@ -452,8 +453,10 @@ export async function getChannelMessages(
     const author = authorById.get(m.authorId.toString());
     const reply = m.replyToId ? replyById.get(m.replyToId.toString()) : undefined;
     const replyAuthor = reply ? authorById.get(reply.authorId.toString()) : undefined;
+    const serialized = serialize(m as never);
     return {
-      ...serialize(m as never),
+      ...serialized,
+      poll: m.poll ? serializePoll(m.poll, userId) : null,
       threadArchived: archived,
       author: author
         ? {

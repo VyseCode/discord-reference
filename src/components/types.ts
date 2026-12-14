@@ -69,6 +69,23 @@ export type Channel = {
 
 export type Reaction = { emoji: string; userIds: string[] };
 
+export type PollOption = {
+  label: string;
+  userIds: string[];
+  votes: number;
+  percent: number;
+  votedByMe: boolean;
+};
+
+export type Poll = {
+  options: PollOption[];
+  allowMultiple: boolean;
+  endsAt: string;
+  endedAt: string | null;
+  closed: boolean;
+  totalVotes: number;
+};
+
 export type MessageAuthor = {
   id: string;
   username: string;
@@ -89,6 +106,7 @@ export type Message = {
   editedAt: string | null;
   pinned: boolean;
   reactions: Reaction[];
+  poll?: Poll | null;
   createdAt: string;
   updatedAt?: string;
   author: MessageAuthor | null;
