@@ -274,6 +274,73 @@ async function seed() {
     );
   }
 
+  // --- Demo thread under #general (issue #1) ---
+  const demoThread = await Channel.findOneAndUpdate(
+    { seedKey: "thread-nova-deploy" },
+    {
+      $set: {
+        seedKey: "thread-nova-deploy",
+        serverId: novaDevs._id,
+        categoryId: catText._id,
+        type: "text",
+        name: "Deploy checklist",
+        topic: "",
+        position: 0,
+        nsfw: false,
+        slowmodeSeconds: 0,
+        parentThreadId: generalId,
+        archivedAt: null,
+        createdById: novaId,
+        participantIds: [novaId, miraId, eliId],
+        lastActivityAt: new Date("2026-12-12T11:30:00Z"),
+      },
+    },
+    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
+  );
+  const threadMessages: Array<Record<string, unknown>> = [
+    { seedKey: "msg-thread-1", channelId: demoThread._id, serverId: novaDevs._id, authorId: novaId, content: "Thread for the Friday deploy — checklist lives here so #general stays readable.", replyToId: null, threadId: demoThread._id, editedAt: null, pinned: false, reactions: [], createdAt: new Date("2026-12-12T11:00:00Z") },
+    { seedKey: "msg-thread-2", channelId: demoThread._id, serverId: novaDevs._id, authorId: miraId, content: "I'll run the smoke tests once the build lands.", replyToId: null, threadId: demoThread._id, editedAt: null, pinned: false, reactions: [{ emoji: "👍", userIds: [novaId] }], createdAt: new Date("2026-12-12T11:15:00Z") },
+    { seedKey: "msg-thread-3", channelId: demoThread._id, serverId: novaDevs._id, authorId: eliId, content: "DB migration is staged locally. Rolling back is one command if smoke fails.", replyToId: null, threadId: demoThread._id, editedAt: null, pinned: false, reactions: [], createdAt: new Date("2026-12-12T11:30:00Z") },
+  ];
+  for (const msg of threadMessages) {
+    await Message.findOneAndUpdate(
+      { seedKey: msg.seedKey as string },
+      { $set: msg },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
+    );
+  }
+
+  // --- Demo poll in #general (issue #3) ---
+  await Message.findOneAndUpdate(
+    { seedKey: "msg-poll-demo" },
+    {
+      $set: {
+        seedKey: "msg-poll-demo",
+        channelId: generalId,
+        serverId: novaDevs._id,
+        authorId: noorId,
+        content: "Demo night this week — which slot works best?",
+        replyToId: null,
+        threadId: null,
+        editedAt: null,
+        pinned: false,
+        reactions: [],
+        poll: {
+          options: [
+            { label: "Friday 6pm", userIds: [miraId, eliId] },
+            { label: "Saturday 11am", userIds: [novaId] },
+            { label: "Sunday 4pm", userIds: [] },
+          ],
+          allowMultiple: false,
+          endsAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+          endedAt: null,
+        },
+        createdAt: new Date("2026-12-12T12:00:00Z"),
+      },
+    },
+    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
+  );
+
   // --- Friends ---
   const friendRows: Array<Record<string, unknown>> = [
     { seedKey: "friend-nova-mira", userId: novaId, friendId: miraId, status: "accepted", requestedBy: novaId },

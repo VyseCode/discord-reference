@@ -25,6 +25,8 @@ export function ChannelSidebar({
   onLeaveServer,
   onDeleteServer,
   onInvite,
+  onCreateThread,
+  onArchiveThread,
 }: {
   server: Server;
   categories: Category[];
@@ -46,28 +48,109 @@ export function ChannelSidebar({
   onLeaveServer: () => void;
   onDeleteServer: () => void;
   onInvite: () => void;
+  onCreateThread: (parent: Channel) => void;
+  onArchiveThread: (thread: Channel, archived: boolean) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [now] = useState(() => Date.now());
   void roles;
 
   const memberByUserId = new Map(members.map((m) => [m.userId, m]));
   const myVoice = voiceSessions.find((v) => v.userId === currentUser.id);
 
-  const uncategorized = channels.filter((c) => !c.categoryId);
+  // Threads are nested under their parent channel and never rendered as
+  // top-level rows. Archived threads are hidden from the sidebar (they stay
+  // searchable and reachable via search results).
+  const threadsByParent = new Map<string, Channel[]>();
+  for (const ch of channels) {
+    if (!ch.parentThreadId || ch.archivedAt) continue;
+    const list = threadsByParent.get(ch.parentThreadId) ?? [];
+    list.push(ch);
+    threadsByParent.set(ch.parentThreadId, list);
+  }
+  for (const list of threadsByParent.values()) {
+    list.sort((a, b) => {
+      const at = a.lastActivityAt ? new Date(a.lastActivityAt).getTime() : 0;
+      const bt = b.lastActivityAt ? new Date(b.lastActivityAt).getTime() : 0;
+      return bt - at;
+    });
+  }
+
+  const uncategorized = channels.filter((c) => !c.categoryId && !c.parentThreadId);
   const grouped = categories
     .map((cat) => ({
       category: cat,
       channels: channels
-        .filter((c) => c.categoryId === cat.id)
+        .filter((c) => c.categoryId === cat.id && !c.parentThreadId)
         .sort((a, b) => a.position - b.position),
     }))
     .sort((a, b) => a.category.position - b.category.position);
 
-  function renderChannel(channel: Channel) {
+  function activityLabel(iso: string | null | undefined, now: number): string {
+    if (!iso) return "";
+    const diffMs = now - new Date(iso).getTime();
+    if (diffMs < 60_000) return "active now";
+    const mins = Math.floor(diffMs / 60_000);
+    if (mins < 60) return `active ${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `active ${hours}h ago`;
+    return `active ${Math.floor(hours / 24)}d ago`;
+  }
+
+  function renderThread(thread: Channel, now: number) {
+    const active = activeChannelId === thread.id;
+    const canArchive =
+      isOwner ||
+      thread.createdById === currentUser.id ||
+      roles.some(
+        (r) =>
+          r.permissions.includes("ADMINISTRATOR") || r.permissions.includes("MANAGE_MESSAGES"),
+      );
+    return (
+      <div
+        key={thread.id}
+        className={`group flex items-center gap-1.5 rounded px-2 py-0.5 text-sm ${
+          active
+            ? "bg-[#404249] text-white"
+            : "text-[#949ba4] hover:bg-[#35373c] hover:text-[#dbdee1]"
+        }`}
+      >
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          onClick={() => onSelectChannel(thread)}
+          aria-label={`Open thread ${thread.name}`}
+        >
+          <span className="shrink-0 text-xs leading-none" aria-hidden="true">
+            🧵
+          </span>
+          <span className="truncate">{thread.name}</span>
+          <span className="shrink-0 text-[10px] text-[#6d6f78]">
+            {activityLabel(thread.lastActivityAt, now)}
+          </span>
+        </button>
+        {canArchive ? (
+          <button
+            type="button"
+            className="hidden shrink-0 rounded px-1 text-xs text-[#b5bac1] group-hover:block hover:text-white"
+            onClick={() => onArchiveThread(thread, true)}
+            aria-label={`Archive thread ${thread.name}`}
+            title="Archive thread"
+          >
+            📥
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderChannel(channel: Channel, now: number) {
     const isVoice = channel.type === "voice";
     const inVoice = voiceSessions.filter((v) => v.channelId === channel.id);
     const active = activeChannelId === channel.id;
+    const childThreads = threadsByParent.get(channel.id) ?? [];
+    const canThread = channel.type === "text" || channel.type === "announcement" || channel.type === "forum";
     return (
       <div key={channel.id}>
         <div
@@ -100,29 +183,49 @@ export function ChannelSidebar({
               </span>
             ) : null}
           </button>
-          {isOwner && !isVoice ? (
+          {!isVoice ? (
             <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
-              <button
-                type="button"
-                className="rounded px-1 text-xs text-[#b5bac1] hover:text-white"
-                onClick={() => onEditChannel(channel)}
-                aria-label={`Edit ${channel.name}`}
-                title="Edit channel"
-              >
-                ✎
-              </button>
-              <button
-                type="button"
-                className="rounded px-1 text-xs text-[#f23f43] hover:text-white"
-                onClick={() => onDeleteChannel(channel)}
-                aria-label={`Delete ${channel.name}`}
-                title="Delete channel"
-              >
-                🗑
-              </button>
+              {canThread ? (
+                <button
+                  type="button"
+                  className="rounded px-1 text-xs text-[#b5bac1] hover:text-white"
+                  onClick={() => onCreateThread(channel)}
+                  aria-label={`Create thread in ${channel.name}`}
+                  title="Create thread"
+                >
+                  🧵
+                </button>
+              ) : null}
+              {isOwner ? (
+                <>
+                  <button
+                    type="button"
+                    className="rounded px-1 text-xs text-[#b5bac1] hover:text-white"
+                    onClick={() => onEditChannel(channel)}
+                    aria-label={`Edit ${channel.name}`}
+                    title="Edit channel"
+                  >
+                    ✎
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded px-1 text-xs text-[#f23f43] hover:text-white"
+                    onClick={() => onDeleteChannel(channel)}
+                    aria-label={`Delete ${channel.name}`}
+                    title="Delete channel"
+                  >
+                    🗑
+                  </button>
+                </>
+              ) : null}
             </span>
           ) : null}
         </div>
+        {childThreads.length > 0 ? (
+          <div className="mt-0.5 ml-4 flex flex-col gap-0.5 border-l border-[#3f4147] pl-2">
+            {childThreads.map((t) => renderThread(t, now))}
+          </div>
+        ) : null}
         {isVoice && inVoice.length > 0 ? (
           <div className="mt-0.5 ml-7 flex flex-col gap-0.5 pb-1">
             {inVoice.map((session) => {
@@ -245,7 +348,9 @@ export function ChannelSidebar({
       <div className="discord-scroll flex-1 overflow-y-auto px-2 pt-3 pb-2">
         {uncategorized.length > 0 ? (
           <div className="mb-2 flex flex-col gap-0.5">
-            {uncategorized.sort((a, b) => a.position - b.position).map(renderChannel)}
+            {uncategorized
+              .sort((a, b) => a.position - b.position)
+              .map((c) => renderChannel(c, now))}
           </div>
         ) : null}
         {grouped.map(({ category, channels: catChannels }) => {
@@ -282,7 +387,7 @@ export function ChannelSidebar({
               </div>
               {!isCollapsed ? (
                 <div className="flex flex-col gap-0.5">
-                  {catChannels.map(renderChannel)}
+                  {catChannels.map((c) => renderChannel(c, now))}
                 </div>
               ) : null}
             </div>

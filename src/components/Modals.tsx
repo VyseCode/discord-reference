@@ -831,6 +831,71 @@ export function MemberProfileModal({
   );
 }
 
+export function CreateThreadModal({
+  parent,
+  initialName,
+  onClose,
+  onCreated,
+}: {
+  parent: Channel;
+  initialName?: string;
+  onClose: () => void;
+  onCreated: (thread: Channel) => void;
+}) {
+  const [name, setName] = useState(initialName ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ thread: Channel }>("/api/threads", {
+        method: "POST",
+        body: JSON.stringify({ channelId: parent.id, name: name.trim() }),
+      });
+      onCreated(result.thread);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create thread.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ModalShell title="Create Thread" onClose={onClose}>
+      <p className="text-sm text-[#b5bac1]">
+        Start a focused side-conversation in{" "}
+        <span className="font-semibold text-white">#{parent.name}</span>. Anyone who can view
+        this channel can post in the thread.
+      </p>
+      <form onSubmit={submit} className="mt-4 flex flex-col gap-4">
+        <div>
+          <label className={labelCls} htmlFor="thread-name">Thread Name *</label>
+          <input
+            id="thread-name"
+            className={inputCls}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            maxLength={100}
+            placeholder="e.g. Deploy checklist"
+            autoFocus
+          />
+        </div>
+        {error ? <p role="alert" className="text-sm text-[#f23f43]">{error}</p> : null}
+        <div className="flex items-center justify-end gap-2">
+          <button type="button" className={ghostBtn} onClick={onClose}>Cancel</button>
+          <button type="submit" disabled={busy || !name.trim()} className={primaryBtn}>
+            {busy ? "Creating…" : "Create Thread"}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+}
+
 export function ConfirmModal({
   title,
   body,

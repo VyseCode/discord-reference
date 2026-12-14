@@ -57,6 +57,12 @@ export type ChannelRecord = {
   nsfw: boolean;
   slowmodeSeconds: number;
   parentThreadId: Types.ObjectId | null;
+  // Thread-only fields (null/empty for regular channels). A thread is a
+  // Channel with parentThreadId set; these track its lifecycle.
+  archivedAt: Date | null;
+  createdById: Types.ObjectId | null;
+  participantIds: Types.ObjectId[];
+  lastActivityAt: Date | null;
 };
 
 export type CategoryRecord = {
@@ -64,6 +70,18 @@ export type CategoryRecord = {
   serverId: Types.ObjectId;
   name: string;
   position: number;
+};
+
+export type PollOptionRecord = {
+  label: string;
+  userIds: Types.ObjectId[];
+};
+
+export type PollRecord = {
+  options: PollOptionRecord[];
+  allowMultiple: boolean;
+  endsAt: Date;
+  endedAt: Date | null;
 };
 
 export type MessageRecord = {
@@ -77,6 +95,7 @@ export type MessageRecord = {
   editedAt: Date | null;
   pinned: boolean;
   reactions: Array<{ emoji: string; userIds: Types.ObjectId[] }>;
+  poll: PollRecord | null;
 };
 
 export type FriendRecord = {
@@ -205,15 +224,38 @@ const ChannelSchema = new Schema<ChannelRecord>(
     nsfw: { type: Boolean, default: false },
     slowmodeSeconds: { type: Number, default: 0, min: 0, max: 21600 },
     parentThreadId: { type: Schema.Types.ObjectId, ref: "Channel", default: null, index: true },
+    archivedAt: { type: Date, default: null },
+    createdById: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    participantIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
+    lastActivityAt: { type: Date, default: null },
   },
   commonOptions,
 );
 ChannelSchema.index({ serverId: 1, position: 1 });
+ChannelSchema.index({ parentThreadId: 1, archivedAt: 1, lastActivityAt: -1 });
 
 const reactionSchema = new Schema(
   {
     emoji: { type: String, required: true, maxlength: 16 },
     userIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
+  },
+  { _id: false },
+);
+
+const pollOptionSchema = new Schema(
+  {
+    label: { type: String, required: true, trim: true, maxlength: 80 },
+    userIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
+  },
+  { _id: false },
+);
+
+const pollSchema = new Schema(
+  {
+    options: { type: [pollOptionSchema], default: [] },
+    allowMultiple: { type: Boolean, default: false },
+    endsAt: { type: Date, required: true },
+    endedAt: { type: Date, default: null },
   },
   { _id: false },
 );
@@ -230,6 +272,7 @@ const MessageSchema = new Schema<MessageRecord>(
     editedAt: { type: Date, default: null },
     pinned: { type: Boolean, default: false },
     reactions: { type: [reactionSchema], default: [] },
+    poll: { type: pollSchema, default: null },
   },
   commonOptions,
 );
