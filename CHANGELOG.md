@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Show friend, pending, blocked and self actions according to the current relationship in DM headers and profiles.
+- Sync friendship changes across sessions and enforce request privacy and duplicate prevention.
+- Respect blocks in shared group messages and search, and improve channel creation and settings controls.
+
 ## 0.2.0
 
 - Add a responsive Cordspace welcome screen for signed-out visitors.

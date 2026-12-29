@@ -12,6 +12,7 @@ import { connectDB } from "./db";
 import { verifyTokenPayload, publicUser } from "./auth";
 import { requireChannelAccess, loadChannelAccessSnapshot } from "./routes/guilds";
 import { isGuildTimedOut } from "./routes/moderation";
+import { viewersBlockingAuthor } from "./blocked-users";
 import { listLiveKitUsers, listLiveKitParticipants, revokeLiveKitUser } from "./livekit-admin";
 import { Channel, Guild, Relationship, User } from "../models";
 
@@ -90,12 +91,12 @@ async function main() {
   const http = createServer(async (req, res) => {
     const pathname = (req.url || "").split("?")[0];
     if (req.method === "GET" && pathname === "/health") return send(res, 200, { ok: true });
-    if (req.method !== "POST" || !["/internal/publish", "/internal/revalidate", "/internal/presence"].includes(pathname)) return send(res, 404, { error: "Not found" });
+    if (req.method !== "POST" || !["/internal/publish", "/internal/revalidate", "/internal/presence", "/internal/social"].includes(pathname)) return send(res, 404, { error: "Not found" });
     if (!internalSecret || !equalSecret(req.headers.authorization || "", `Bearer ${internalSecret}`)) {
       return send(res, 401, { error: "Unauthorized" });
     }
     try {
-      const body = await readBody(req) as { channelId?: string; guildId?: string; userId?: string; event?: string; data?: unknown };
+      const body = await readBody(req) as { channelId?: string; guildId?: string; userId?: string; userIds?: string[]; event?: string; data?: unknown };
       if (pathname === "/internal/revalidate") {
         if (!validId(body.guildId)) return send(res, 400, { error: "Invalid guild" });
         await revalidateGuild(body.guildId);
@@ -111,6 +112,11 @@ async function main() {
           scheduleLiveKitRevalidation(body.guildId, 1, body.channelId);
           return send(res, 503, { error: "Media revalidation pending" });
         }
+      } else if (pathname === "/internal/social") {
+        if (!Array.isArray(body.userIds) || !body.userIds.length || body.userIds.length > 100 || !body.userIds.every(validId)) {
+          return send(res, 400, { error: "Invalid users" });
+        }
+        io.to([...new Set(body.userIds)].map(userRoom)).emit("social:update", {});
       } else if (pathname === "/internal/presence") {
         if (!validId(body.userId)) return send(res, 400, { error: "Invalid user" });
         await announcePresence(body.userId);
@@ -354,6 +360,18 @@ async function main() {
     socket.on("disconnect", () => { void announcePresence(userId); });
   });
 
+  // A reply can quote an author that the recipient has blocked, even when
+  // the reply's own author is visible. Never send that quoted content.
+  async function groupReplyRedactions(data: unknown, viewerIds: string[]): Promise<Set<string>> {
+    if (!data || typeof data !== "object") return new Set();
+    const reply = (data as { replyTo?: { authorId?: unknown; author?: { _id?: unknown } } }).replyTo;
+    const authorId = reply?.authorId || reply?.author?._id;
+    return validId(authorId) ? viewersBlockingAuthor(authorId, viewerIds) : new Set();
+  }
+  function redactReply(data: unknown): unknown {
+    return data && typeof data === "object" ? { ...data, replyTo: null } : data;
+  }
+
   // Check access again at delivery time. This also protects against missed
   // invalidation notifications when permissions change during a connection.
   async function deliverMessage(channelId: string, event: string, data: unknown) {
@@ -361,8 +379,31 @@ async function main() {
       .map(id => io.of("/").sockets.get(id)).filter((s): s is ClientSocket => !!s);
     if (!recipients.length) return;
     const canView = await loadChannelAccessSnapshot(channelId);
+    // Shared group DMs remain usable by other members. Suppress a blocked
+    // author's content only for viewers who blocked that author.
+    const authorId = data && typeof data === "object" ? (data as { authorId?: unknown }).authorId : undefined;
+    const channel: any = validId(authorId) ? await Channel.findById(channelId).select("type").lean() : null;
+    const viewerIds = [...new Set(recipients.map(s => s.data.userId))];
+    const hidden = channel?.type === "group" && validId(authorId)
+      ? await viewersBlockingAuthor(authorId, viewerIds)
+      : new Set<string>();
+    if (channel?.type === "dm" && validId(authorId)) {
+      const blocked = await Relationship.find({
+        type: "blocked", $or: [
+          { userId: authorId, recipientId: { $in: viewerIds } },
+          { recipientId: authorId, userId: { $in: viewerIds } },
+        ],
+      }).select("userId recipientId").lean() as any[];
+      for (const row of blocked) {
+        const other: string = String(row.userId) === authorId ? String(row.recipientId) : String(row.userId);
+        if (other !== authorId) hidden.add(other);
+      }
+    }
+    const redact = channel?.type === "group" ? await groupReplyRedactions(data, viewerIds) : new Set<string>();
     for (const socket of recipients) {
-      if (canView(socket.data.userId)) socket.emit(event, data);
+      if (!hidden.has(socket.data.userId) && canView(socket.data.userId)) {
+        socket.emit(event, redact.has(socket.data.userId) ? redactReply(data) : data);
+      }
     }
   }
 
@@ -374,8 +415,8 @@ async function main() {
     if (!channel || channel.guildId || !["dm", "group"].includes(channel.type)) return;
     const members: string[] = [...new Set<string>((channel.recipientIds || []).map(String))];
     if (!members.includes(message.authorId)) return;
-    // Match the direct-message send policy. Group membership remains the
-    // authority for group messages, including when users have blocked peers.
+    // Direct messages use a mutual block policy. In groups, suppress only
+    // the viewers who blocked the author, leaving other members unaffected.
     if (channel.type === "dm" && await Relationship.exists({
       type: "blocked", $or: [
         { userId: message.authorId, recipientId: { $in: members } },
@@ -385,7 +426,12 @@ async function main() {
       io.to(userRoom(message.authorId)).emit("inbox:message", { message: data, channelId });
       return;
     }
-    if (members.length) io.to(members.map(userRoom)).emit("inbox:message", { message: data, channelId });
+    const hidden = channel.type === "group" ? await viewersBlockingAuthor(message.authorId, members) : new Set<string>();
+    const visible = members.filter(id => !hidden.has(id));
+    const redact = channel.type === "group" ? await groupReplyRedactions(data, visible) : new Set<string>();
+    const unredacted = visible.filter(id => !redact.has(id));
+    if (unredacted.length) io.to(unredacted.map(userRoom)).emit("inbox:message", { message: data, channelId });
+    for (const id of redact) io.to(userRoom(id)).emit("inbox:message", { message: redactReply(data), channelId });
   }
 
   async function revalidateDeletedLiveKitChannel(guildId: string, channelId: string) {

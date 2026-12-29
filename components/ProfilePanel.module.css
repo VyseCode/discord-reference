@@ -28,6 +28,8 @@
   cursor: pointer;
 }
 .circle:hover { background: #174a2a; }
+.actions span.circle { cursor: default; }
+.actions span.circle:hover { background: #205b36; }
 .menu {
   position: absolute;
   z-index: 5;

@@ -102,3 +102,7 @@
 }
 .popup { position: fixed; right: auto; z-index: 30; }
 .previewImage { display: block; max-width: min(380px, 100%); max-height: 260px; border-radius: 6px; margin-top: 6px; }
+.avatarButton, .authorLink { border: 0; background: none; color: inherit; padding: 0; font: inherit; text-align: left; }
+.avatarButton { display: block; border-radius: 50%; line-height: 0; }
+.authorLink { color: #f2f3f5; font-weight: 500; }
+.authorLink:hover { text-decoration: underline; }

@@ -23,7 +23,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
   const ids = Array.from(new Set([...memberIds, String(guild.ownerId)]));
   const filter: Record<string, unknown> = { _id: { $in: ids, ...(after ? { $gt: after } : {}) } };
   const [users, roles] = await Promise.all([
-    User.find(filter).select("username displayName avatar status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner").sort({ _id: 1 }).limit(limit + 1).lean(),
+    User.find(filter).select("username displayName avatar banner status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner").sort({ _id: 1 }).limit(limit + 1).lean(),
     Role.find({ guildId }).select("name color position memberIds permissions guildId").sort({ position: -1 }).lean()
   ]);
   const hasMore = users.length > limit;

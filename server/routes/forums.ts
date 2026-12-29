@@ -18,7 +18,7 @@ function splitTopic(content: string) {
 }
 async function hydrate(rows: any[]) {
   const ids = [...new Set(rows.map(row => String(row.authorId)))];
-  const authors: any[] = await User.find({ _id: { $in: ids } }).select("username displayName avatar status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner").lean() as any[];
+  const authors: any[] = await User.find({ _id: { $in: ids } }).select("username displayName avatar banner status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner").lean() as any[];
   const users = new Map(authors.map(author => [String(author._id), publicUser(author)]));
   return rows.map(row => ({
     _id: String(row._id), channelId: String(row.channelId), authorId: String(row.authorId),

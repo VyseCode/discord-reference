@@ -85,6 +85,7 @@ export function publicUser(user: any) {
     username: user.username,
     displayName: user.displayName || user.username,
     avatar: user.avatar || "",
+    banner: user.banner || "",
     status: user.status === "invisible" ? "offline" : user.status || "online",
     rewardBadge: user.settings?.rewards?.equippedBadge || undefined,
     rewardBanner: user.settings?.rewards?.equippedBanner || undefined,

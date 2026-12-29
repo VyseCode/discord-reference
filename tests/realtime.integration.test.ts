@@ -115,6 +115,7 @@ test('realtime protects channels, delivers messages and negotiates DM calls', { 
     let blockedLeak = false;
     const onBlocked = () => { blockedLeak = true; };
     inboxSession.on('inbox:message', onBlocked);
+    sockets[1].on('message:new', onBlocked);
     const blocked = await fetch(url + '/internal/publish', {
       method: 'POST', headers: { authorization: 'Bearer ' + internal, 'content-type': 'application/json' },
       body: JSON.stringify({ channelId: String(dm._id), event: 'message:new',
@@ -123,8 +124,43 @@ test('realtime protects channels, delivers messages and negotiates DM calls', { 
     assert.equal(blocked.status, 200);
     await sleep(100);
     inboxSession.off('inbox:message', onBlocked);
+    sockets[1].off('message:new', onBlocked);
     assert.equal(blockedLeak, false);
     await Relationship.deleteMany({ userId: bob._id, recipientId: alice._id });
+    // Shared groups hide blocked authors and quoted content for the blocker,
+    // while remaining usable by other members.
+    const group: any = await Channel.create({ type: 'group', recipientIds: [alice._id, bob._id, outsider._id] });
+    const groupId = String(group._id);
+    await Relationship.create({ userId: alice._id, recipientId: bob._id, type: 'blocked' });
+    for (const socket of sockets.slice(0, 3)) assert.equal((await ack(socket, 'channel:join', { channelId: groupId })).ok, true);
+    let blockedGroupLeak = false;
+    const leakGroup = () => { blockedGroupLeak = true; };
+    sockets[0].on('message:new', leakGroup);
+    const groupMessage = event(sockets[2], 'message:new');
+    const publishGroup = (data: object) => fetch(url + '/internal/publish', {
+      method: 'POST', headers: { authorization: 'Bearer ' + internal, 'content-type': 'application/json' },
+      body: JSON.stringify({ channelId: groupId, event: 'message:new', data: { channelId: groupId, ...data } })
+    });
+    assert.equal((await publishGroup({ authorId: String(bob._id), content: 'hidden' })).status, 200);
+    assert.equal((await groupMessage).content, 'hidden');
+    await sleep(100);
+    sockets[0].off('message:new', leakGroup);
+    assert.equal(blockedGroupLeak, false);
+    const quoteEvent = event(sockets[0], 'message:new');
+    const quoteInbox = event(sockets[0], 'inbox:message');
+    assert.equal((await publishGroup({ authorId: String(outsider._id), content: 'visible',
+      replyTo: { authorId: String(bob._id), content: 'hidden quote' } })).status, 200);
+    assert.equal((await quoteEvent).replyTo, null);
+    assert.equal((await quoteInbox).message.replyTo, null);
+    const socialEvent = event(sockets[0], 'social:update');
+    const socialEventOther = event(sockets[1], 'social:update');
+    const social = await fetch(url + '/internal/social', {
+      method: 'POST', headers: { authorization: 'Bearer ' + internal, 'content-type': 'application/json' },
+      body: JSON.stringify({ userIds: [String(alice._id), String(bob._id)] })
+    });
+    assert.equal(social.status, 200);
+    await Promise.all([socialEvent, socialEventOther]);
+    await Relationship.deleteMany({ userId: alice._id, recipientId: bob._id, type: 'blocked' });
     // A previously joined socket must not receive messages after access is revoked.
     await Channel.updateOne({ _id: dm._id }, { $pull: { recipientIds: bob._id } });
     let leaked = false;
