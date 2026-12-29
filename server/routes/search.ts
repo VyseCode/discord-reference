@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { Channel, Guild, Message, Role } from "../../models";
-import { canAccessChannel } from "./guilds";
+import { canAccessChannel, channelCategoryMap, effectiveChannel } from "./guilds";
 import { publicUser } from "../auth";
 import { blockedAuthors } from "../blocked-users";
 import { fail, json, requireUser } from "../http";
@@ -30,6 +30,10 @@ export async function handle(request: Request, path: string[]): Promise<Response
     Channel.find(channelFilter).lean(),
     Role.find({ guildId: { $in: guildIds } }).lean(),
   ]);
+  // A channel-scoped search may not include its parent category in candidates.
+  const parentIds = [...new Set(candidates.filter(c => c.parentId).map(c => String(c.parentId)))];
+  const parents = parentIds.length ? await Channel.find({ _id: { $in: parentIds }, type: 'category' }).lean() : [];
+  const categories = channelCategoryMap([...candidates, ...parents]);
   const guildMap = new Map(guilds.map(g => [String(g._id), g]));
   const roleMap = new Map<string, any[]>();
   for (const role of roles) {
@@ -42,7 +46,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
     if (!channel.guildId) return canAccessChannel(channel, null, [], String(user._id), "read_history");
     const key = String(channel.guildId);
     const guild = guildMap.get(key);
-    return !!guild && canAccessChannel(channel, guild, roleMap.get(key) || [], String(user._id), "read_history");
+    return !!guild && canAccessChannel(effectiveChannel(channel, categories), guild, roleMap.get(key) || [], String(user._id), "read_history");
   });
   const channelMap = new Map(channels.map(c => [String(c._id), c]));
   if (!channels.length) return json({ messages: [], hasMore: false, nextCursor: null });

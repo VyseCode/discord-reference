@@ -94,3 +94,61 @@
 .publicToggle { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 20px; padding: 12px; border-radius: 5px; background: #2b2d31; font-size: 14px; }
 .publicToggle small { display: block; margin-top: 4px; color: #b5bac1; font-size: 12px; }
 .publicToggle input { width: 18px; height: 18px; accent-color: #5865f2; cursor: pointer; }
+
+/* Channel placement and permission inheritance */
+.channelPanel { width: min(500px, 100%); }
+.channelPanel .footer { position: sticky; bottom: 0; z-index: 2; }
+.channelPanel .heading { padding-bottom: 12px; border-bottom: 1px solid #42444b; }
+.channelTypeInfo {
+  color: #c5c8d0; background: #27292e; border: 1px solid #42444b;
+  border-radius: 6px; padding: 9px 12px; margin-top: 10px; font-size: 13px; font-weight: 600;
+}
+.channelPanel .field input[type="number"] { appearance: auto; }
+.body .help {
+  color: #aeb2bb; font-size: 12px; line-height: 1.45; margin: 9px 0 4px;
+}
+.syncBox {
+  display: flex; align-items: center; gap: 10px; margin: 18px 0 8px; padding: 12px;
+  border: 1px solid #494d61; border-radius: 8px; background: #292b38;
+}
+.syncIcon {
+  width: 32px; height: 32px; display: grid; place-items: center; flex: none;
+  border-radius: 8px; background: #414560; color: #c0c5ff;
+}
+.syncBox > div { flex: 1; min-width: 0; }
+.syncBox strong, .syncBox small { display: block; }
+.syncBox strong { font-size: 14px; }
+.syncBox small { color: #b5bac1; font-size: 12px; line-height: 1.35; margin-top: 3px; }
+.syncButton {
+  flex: none; padding: 7px 10px; border-radius: 5px; background: #41434a;
+  font-size: 13px !important; font-weight: 600 !important;
+}
+.syncButton:hover { background: #50525b; }
+.permissions .field { display: block; text-transform: uppercase; padding: 5px 0; }
+.permissions .field select { text-transform: none; letter-spacing: normal; }
+.permissions label:not(.field) { gap: 8px; }
+.permissionSelect { min-width: 88px; text-transform: none; }
+.deleteSection { margin-top: 18px; padding-top: 4px; border-top: 1px solid #45474e; }
+.deleteSection .deleteChannel { margin-top: 10px; }
+@media (max-width: 480px) {
+  .backdrop { padding: 10px; }
+  .channelPanel .body, .channelPanel .heading, .channelPanel .footer { padding-left: 16px; padding-right: 16px; }
+  .syncBox { flex-wrap: wrap; }
+}
+
+:global(html[data-theme="light"]) .channelTypeInfo,
+:global(html[data-theme="light"]) .syncBox {
+  color: #25272b; background: #edf0f4; border-color: #c9ced6;
+}
+:global(html[data-theme="light"]) .syncBox small { color: #59616c; }
+:global(html[data-theme="light"]) .syncIcon,
+:global(html[data-theme="light"]) .syncButton { background: #dce1ec; color: #343957; }
+@media (prefers-color-scheme: light) {
+  :global(html[data-theme="system"]) .channelTypeInfo,
+  :global(html[data-theme="system"]) .syncBox {
+    color: #25272b; background: #edf0f4; border-color: #c9ced6;
+  }
+  :global(html[data-theme="system"]) .syncBox small { color: #59616c; }
+  :global(html[data-theme="system"]) .syncIcon,
+  :global(html[data-theme="system"]) .syncButton { background: #dce1ec; color: #343957; }
+}

@@ -56,6 +56,9 @@ const channelSchema = new Schema({
   position: { type: Number, default: 0 },
   recipientIds: refs('User'),
   permissionOverwrites: { type: [overwriteSchema], default: [] },
+  // Undefined preserves legacy channels until their effective category state
+  // is resolved. Explicit false keeps a channel independent of its category.
+  permissionsSynced: { type: Boolean, default: undefined },
 }, timestamps);
 channelSchema.index({ guildId: 1, position: 1 });
 channelSchema.index({ recipientIds: 1, updatedAt: -1 });

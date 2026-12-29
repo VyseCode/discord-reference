@@ -10,7 +10,7 @@ import { Server, type Socket } from "socket.io";
 import mongoose, { Schema, type Model } from "mongoose";
 import { connectDB } from "./db";
 import { verifyTokenPayload, publicUser } from "./auth";
-import { requireChannelAccess, loadChannelAccessSnapshot, canAccessChannel } from "./routes/guilds";
+import { requireChannelAccess, loadChannelAccessSnapshot, canAccessChannel, effectiveChannel, channelCategoryMap } from "./routes/guilds";
 import { isGuildTimedOut } from "./routes/moderation";
 import { viewersBlockingAuthor } from "./blocked-users";
 import { listLiveKitUsers, listLiveKitParticipants, revokeLiveKitUser } from "./livekit-admin";
@@ -71,12 +71,15 @@ async function guildVoiceAccess(guildId: string) {
   const [guild, roles, channels] = await Promise.all([
     Guild.findById(guildId).select("ownerId memberIds defaultRoleId").lean(),
     Role.find({ guildId }).select("name permissions memberIds").lean(),
-    Channel.find({ guildId, type: "voice" }).select("guildId type permissionOverwrites").lean(),
+    Channel.find({ guildId, type: { $in: ["voice", "category"] } })
+      .select("guildId type parentId permissionsSynced permissionOverwrites").lean(),
   ]);
   if (!guild) return null;
   const g: any = guild;
   const member = (userId: string) => String(g.ownerId) === userId || (g.memberIds || []).some((id: unknown) => String(id) === userId);
-  const visible = (userId: string) => (channels as any[]).filter(c => canAccessChannel(c, g, roles, userId));
+  const categories = channelCategoryMap(channels as any[]);
+  const visible = (userId: string) => (channels as any[]).filter(c =>
+    c.type === "voice" && canAccessChannel(effectiveChannel(c, categories), g, roles, userId));
   return { member, visible };
 }
 
@@ -127,7 +130,11 @@ async function main() {
       if (pathname === "/internal/revalidate") {
         if (!validId(body.guildId)) return send(res, 400, { error: "Invalid guild" });
         await revalidateGuild(body.guildId);
-        await refreshGuildVoiceWatches(body.guildId).catch(() => {});
+        // The watch room contains only authorized guild viewers after this
+        // refresh. Publish once through the adapter, including Redis replicas.
+        await refreshGuildVoiceWatches(body.guildId).then(() => {
+          io.to(voiceWatchRoom(body.guildId!)).emit("guild:channels-updated", { guildId: body.guildId });
+        }).catch(() => {});
         if (process.env.REDIS_URL) io.serverSideEmit("internal:revalidate", body.guildId);
         try {
           if (body.channelId !== undefined) {
@@ -210,9 +217,10 @@ async function main() {
     return result;
   }
   async function guildRosterSnapshot(guildId: string, userId: string) {
+    // Read membership/ACL after the potentially remote adapter request.
+    const sockets = await io.in(voiceMembersRoom(guildId)).fetchSockets();
     const access = await guildVoiceAccess(guildId);
     if (!access || !access.member(userId)) return null;
-    const sockets = await io.in(voiceMembersRoom(guildId)).fetchSockets();
     const result = visibleRoster(access, userId);
     for (const socket of sockets) {
       const channelId = socket.data.voiceChannelId;
@@ -220,36 +228,63 @@ async function main() {
     }
     return result;
   }
-  const rosterTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  type RosterWork = { timer?: ReturnType<typeof setTimeout>; running: boolean; dirty: boolean; failures: number };
+  const rosterWork = new Map<string, RosterWork>();
   function scheduleVoiceRoster(guildId: string, channelId: string) {
     const key = guildId + ":" + channelId;
-    if (rosterTimers.has(key)) return;
-    const timer = setTimeout(() => {
-      rosterTimers.delete(key);
+    let work = rosterWork.get(key);
+    if (!work) {
+      work = { running: false, dirty: false, failures: 0 };
+      rosterWork.set(key, work);
+    }
+    work.dirty = true;
+    if (work.timer || work.running) return;
+    const current = work;
+    const run = () => {
+      current.timer = undefined;
+      current.running = true;
+      current.dirty = false;
       void (async () => {
-        const [watchers, sockets, canView] = await Promise.all([
+        const [watchers, sockets] = await Promise.all([
           io.in(voiceWatchRoom(guildId)).fetchSockets(),
           io.in(voiceRoom(channelId)).fetchSockets(),
-          loadChannelAccessSnapshot(channelId),
         ]);
+        // Recheck ACL after the adapter queries, so a slow adapter cannot
+        // deliver against permissions read before a recent revocation.
+        const canView = await loadChannelAccessSnapshot(channelId);
+        // A join/leave while fetching invalidates this snapshot. Recompute
+        // instead of allowing a slower, older fetch to overwrite newer data.
+        if (current.dirty) return;
         const peers = sockets.filter(s => s.data.voiceGuildId === guildId).map(peer);
         for (const watcher of watchers) {
-          if (canView(watcher.data.userId)) watcher.emit("voice:roster", { guildId, channelId, peers });
+          if (watcher.data.voiceWatchGuildId === guildId && canView(watcher.data.userId)) {
+            watcher.emit("voice:roster", { guildId, channelId, peers });
+          }
         }
-      })().catch(() => {});
-    }, 75);
-    timer.unref();
-    rosterTimers.set(key, timer);
+        current.failures = 0;
+      })().catch(() => {
+        current.dirty = true;
+        current.failures++;
+      }).finally(() => {
+        current.running = false;
+        if (current.dirty && current.failures <= 3) {
+          current.timer = setTimeout(run, current.failures ? Math.min(1000 * 2 ** (current.failures - 1), 10000) : 75);
+          current.timer.unref();
+        } else rosterWork.delete(key);
+      });
+    };
+    current.timer = setTimeout(run, 75);
+    current.timer.unref();
   }
   // Called at the revalidation ingress. A full reset removes channels that
   // were deleted or made private without disclosing their IDs to the viewer.
   async function refreshGuildVoiceWatches(guildId: string) {
     const watchers = await io.in(voiceWatchRoom(guildId)).fetchSockets();
     if (!watchers.length) return;
-    const [access, sockets] = await Promise.all([
-      guildVoiceAccess(guildId), io.in(voiceMembersRoom(guildId)).fetchSockets(),
-    ]);
+    const sockets = await io.in(voiceMembersRoom(guildId)).fetchSockets();
+    const access = await guildVoiceAccess(guildId);
     for (const watcher of watchers) {
+      if (watcher.data.voiceWatchGuildId !== guildId) continue;
       if (!access || !access.member(watcher.data.userId)) {
         await watcher.leave(voiceWatchRoom(guildId));
         watcher.emit("voice:watch-ended", { guildId });

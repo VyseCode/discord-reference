@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Folder, Hash, Megaphone, MessagesSquare, Volume2, Link2, Unlink2 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { Channel, Guild, Role, User } from '../lib/types';
+import type { Channel, Guild, PermissionOverwrite, Role, User } from '../lib/types';
 import styles from './ActionDialogs.module.css';
 
 export type DialogResult = { guildId?: string; channelId?: string };
@@ -10,6 +11,7 @@ export interface ActionDialogsProps {
   action: string | null;
   guild: Guild | null;
   channel: Channel | null;
+  channels?: Channel[];
   onClose: () => void;
   onDone: (result?: DialogResult) => Promise<void>;
 }
@@ -41,15 +43,33 @@ const channelKinds: { type: CreatableChannelType; label: string; icon: string; d
   { type: 'forum', label: 'Forum', icon: '▤', description: 'Organize discussions into posts' },
   { type: 'category', label: 'Category', icon: '▱', description: 'Group related channels' },
 ];
-function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDialogsProps & { kind: string }) {
+const channelIcons = { text: Hash, voice: Volume2, announcement: Megaphone, forum: MessagesSquare, category: Folder };
+const channelPermissions = ['view_channel', 'read_history', 'send_messages', 'add_reactions', 'manage_messages',
+  'create_invites', 'mention_everyone', 'connect', 'speak', 'mute_members', 'deafen_members', 'move_members',
+  'manage_channels', 'moderate_members', 'view_audit_log'];
+const cloneOverwrites = (rows?: PermissionOverwrite[]) => (rows || []).map(o => ({ ...o, allow: [...o.allow], deny: [...o.deny] }));
+
+function DialogBody({ kind, action, guild, channel, channels = [], onClose, onDone }: ActionDialogsProps & { kind: string }) {
   const [name, setName] = useState(kind === 'settings' ? guild?.name || '' : kind === 'edit-channel' ? channel?.name || '' : '');
   const [topic, setTopic] = useState(kind === 'edit-channel' ? channel?.topic || '' : '');
   const requestedType = action?.split(':')[1];
-  const parentId = action?.split(':')[2] || undefined;
+  const requestedParentId = action?.split(':')[2] || '';
+  const editingChannel = kind === 'edit-channel';
+  const creatingChannel = kind === 'create-channel' || kind === 'create-voice-channel';
   const [channelType, setChannelType] = useState<CreatableChannelType>(() => {
     if (kind === 'create-voice-channel') return 'voice';
     return channelKinds.find(c => c.type === requestedType)?.type || 'text';
   });
+  const isCategory = editingChannel ? channel?.type === 'category' : channelType === 'category';
+  const [selectedParent, setSelectedParent] = useState(editingChannel ? channel?.parentId || '' : requestedParentId);
+  const [synced, setSynced] = useState(() => editingChannel
+    ? !!channel?.parentId && (channel.permissionsSynced ?? !channel.permissionOverwrites?.length)
+    : !!requestedParentId);
+  const [syncChanged, setSyncChanged] = useState(false);
+  const [permissionsChanged, setPermissionsChanged] = useState(false);
+  const [position, setPosition] = useState(() => editingChannel && channel?.position != null ? String(channel.position + 1) : '');
+  const categories = channels.filter(c => c.guildId === guild?._id && c.type === 'category')
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.name.localeCompare(b.name));
   const [code, setCode] = useState('');
   const [invite, setInvite] = useState('');
   const [error, setError] = useState('');
@@ -71,12 +91,11 @@ function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDia
   const [description, setDescription] = useState((guild as (Guild & { description?: string }) | null)?.description || '');
   const [isPublic, setIsPublic] = useState(Boolean((guild as (Guild & { isPublic?: boolean }) | null)?.isPublic));
   const [confirmDelete, setConfirmDelete] = useState(false);
-  type Overwrite = { id: string; type: 'role' | 'user'; allow: string[]; deny: string[] };
-  const [overwrites, setOverwrites] = useState<Overwrite[]>(() => {
-    const existing = (channel as (Channel & { permissionOverwrites?: Overwrite[] }) | null)?.permissionOverwrites;
-    return Array.isArray(existing) ? existing : [];
-  });
-  const [overwriteRole, setOverwriteRole] = useState('');
+  const [overwrites, setOverwrites] = useState<PermissionOverwrite[]>(() => cloneOverwrites(editingChannel ? channel?.permissionOverwrites : undefined));
+  const [overwriteTarget, setOverwriteTarget] = useState('');
+  const [permissionMembers, setPermissionMembers] = useState<User[]>([]);
+  const [permissionCursor, setPermissionCursor] = useState<string | null>(null);
+  const [memberLoading, setMemberLoading] = useState(false);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const panel = useRef<HTMLDivElement>(null);
@@ -119,11 +138,61 @@ function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDia
       .then(result => { if (live) {
         const list = Array.isArray(result) ? result : result.roles || [];
         setRoles(list);
-        if (kind === 'edit-channel' && list.length) setOverwriteRole(list[0]._id);
+        if (kind === 'edit-channel' && list.length) {
+          const defaultRole = list.find(role => role.name === '@everyone') || list[0];
+          setOverwriteTarget('role:' + defaultRole._id);
+        }
       } })
       .catch(err => { if (live) setError(err.message || 'Could not load roles'); });
     return () => { live = false; };
   }, [kind, section, guild?._id]);
+
+  useEffect(() => {
+    if (!guild || !editingChannel) return;
+    let live = true;
+    setMemberLoading(true);
+    api<{ members: User[]; nextCursor: string | null }>('/guilds/' + guild._id + '/members?limit=100')
+      .then(result => {
+        if (!live) return;
+        setPermissionMembers(result.members || []);
+        setPermissionCursor(result.nextCursor);
+      })
+      .catch(err => { if (live) setError(err.message || 'Could not load members'); })
+      .finally(() => { if (live) setMemberLoading(false); });
+    return () => { live = false; };
+  }, [guild?._id, editingChannel]);
+
+  async function loadPermissionMembers() {
+    if (!guild || !permissionCursor || memberLoading) return;
+    setMemberLoading(true);
+    try {
+      const result = await api<{ members: User[]; nextCursor: string | null }>(
+        '/guilds/' + guild._id + '/members?limit=100&after=' + encodeURIComponent(permissionCursor)
+      );
+      setPermissionMembers(previous => [...new Map([...previous, ...result.members].map(u => [u._id, u])).values()]);
+      setPermissionCursor(result.nextCursor);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not load members'); }
+    finally { setMemberLoading(false); }
+  }
+
+  function inheritedOverrides(parent: string) {
+    return cloneOverwrites(categories.find(c => c._id === parent)?.permissionOverwrites);
+  }
+  function changeParent(parent: string) {
+    if (synced && selectedParent && categories.some(c => c._id === selectedParent)) {
+      setOverwrites(inheritedOverrides(selectedParent));
+    }
+    setSelectedParent(parent);
+    if (!parent && synced) { setSynced(false); setSyncChanged(true); }
+    else if (synced || (!selectedParent && !overwrites.length)) {
+      setSynced(true); setSyncChanged(true); setPermissionsChanged(false);
+    }
+  }
+  function changeSync(next: boolean) {
+    if (!selectedParent || isCategory) return;
+    if (!next && categories.some(c => c._id === selectedParent)) setOverwrites(inheritedOverrides(selectedParent));
+    setSynced(next); setSyncChanged(true); setPermissionsChanged(false);
+  }
 
   async function run(work: () => Promise<void>) {
     setBusy(true); setError('');
@@ -144,11 +213,28 @@ function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDia
         const joined = 'guild' in result ? result.guild : result;
         await onDone({ guildId: joined._id });
       } else if ((kind === 'create-channel' || kind === 'create-voice-channel') && guild) {
-        const result = await api<{ channel: Channel } | Channel>('/guilds/' + guild._id + '/channels', { method: 'POST', body: JSON.stringify({ name: name.trim(), type: channelType, topic: topic.trim(), ...(parentId && channelType !== 'category' ? { parentId } : {}) }) });
+        const placement = checkedPosition();
+        const result = await api<{ channel: Channel } | Channel>('/guilds/' + guild._id + '/channels', {
+          method: 'POST', body: JSON.stringify({
+            name: name.trim(), type: channelType, ...(channelType !== 'category' ? { topic: topic.trim() } : {}),
+            ...(selectedParent && channelType !== 'category' ? { parentId: selectedParent, permissionsSynced: true } : {}),
+            ...(placement !== undefined ? { position: placement } : {})
+          })
+        });
         const created = 'channel' in result ? result.channel : result;
         await onDone({ channelId: created._id, guildId: guild._id });
       } else if (kind === 'edit-channel' && guild && channel) {
-        await api('/guilds/' + guild._id + '/channels/' + channel._id, { method: 'PATCH', body: JSON.stringify({ name: name.trim(), topic: topic.trim(), permissionOverwrites: overwrites }) });
+        const placement = checkedPosition();
+        const parentChanged = (channel.parentId || '') !== selectedParent;
+        await api('/guilds/' + guild._id + '/channels/' + channel._id, {
+          method: 'PATCH', body: JSON.stringify({
+            name: name.trim(), ...(!isCategory ? { topic: topic.trim() } : {}),
+            ...(placement !== undefined && placement !== channel.position ? { position: placement } : {}),
+            ...(!isCategory && parentChanged ? { parentId: selectedParent || null } : {}),
+            ...(!isCategory && syncChanged ? { permissionsSynced: !!selectedParent && synced } : {}),
+            ...(permissionsChanged && (isCategory || !synced) ? { permissionOverwrites: overwrites } : {})
+          })
+        });
         await onDone({ channelId: channel._id, guildId: guild._id });
       } else if (kind === 'settings' && guild) {
         await api('/guilds/' + guild._id, { method: 'PATCH', body: JSON.stringify({ name: name.trim(), description: description.trim(), isPublic }) });
@@ -163,6 +249,13 @@ function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDia
         setInvite(next);
       }
     });
+  }
+
+  function checkedPosition(): number | undefined {
+    if (!position.trim()) return undefined;
+    const value = Number(position);
+    if (!Number.isSafeInteger(value) || value < 1 || value > 100001) throw new Error('Position must be a whole number between 1 and 100001.');
+    return value - 1;
   }
 
   const permissionGroups = [
@@ -221,14 +314,17 @@ function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDia
   }
 
   function updateOverwrite(permission: string, value: string) {
+    const [type, id] = overwriteTarget.split(':');
+    if ((type !== 'role' && type !== 'user') || !id || synced) return;
+    setPermissionsChanged(true);
     setOverwrites(previous => {
-      const found = previous.find(o => o.type === 'role' && o.id === overwriteRole);
-      const target: Overwrite = found ? { ...found, allow: [...found.allow], deny: [...found.deny] } : { id: overwriteRole, type: 'role', allow: [], deny: [] };
+      const found = previous.find(o => o.type === type && o.id === id);
+      const target: PermissionOverwrite = found ? { ...found, allow: [...found.allow], deny: [...found.deny] } : { id, type, allow: [], deny: [] };
       target.allow = target.allow.filter(p => p !== permission);
       target.deny = target.deny.filter(p => p !== permission);
       if (value === 'allow') target.allow.push(permission);
       if (value === 'deny') target.deny.push(permission);
-      return [...previous.filter(o => !(o.type === 'role' && o.id === overwriteRole)), target].filter(o => o.allow.length || o.deny.length);
+      return [...previous.filter(o => !(o.type === type && o.id === id)), target].filter(o => o.allow.length || o.deny.length);
     });
   }
 
@@ -310,35 +406,85 @@ function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDia
           <label className={styles.publicToggle}><span><strong>Public discovery</strong><small>Allow people to find this server in discovery.</small></span><input type="checkbox" checked={isPublic} onChange={e => setIsPublic(e.target.checked)} /></label>
         </>}
         {(kind === 'create-channel' || kind === 'create-voice-channel') && <fieldset className={styles.choices}><legend>Channel type</legend>
-          {channelKinds.filter(c => !parentId || c.type !== 'category').map(({type, label, icon, description}) => <label key={type} className={channelType === type ? styles.activeChoice : ''}>
-            <span className={styles.typeIcon}>{icon}</span>
+          {channelKinds.map(({type, label, description}) => {
+            const Icon = channelIcons[type];
+            return <label key={type} className={channelType === type ? styles.activeChoice : ''}>
+            <span className={styles.typeIcon}><Icon size={22}/></span>
             <span><strong>{label}</strong><small>{description}</small></span>
-            <input type="radio" name="channelType" checked={channelType === type} onChange={() => setChannelType(type)} />
-          </label>)}
+            <input type="radio" name="channelType" checked={channelType === type} onChange={() => {
+              setChannelType(type);
+              if (type === 'category') { setSelectedParent(''); setSynced(false); }
+              else if (requestedParentId && categories.some(c => c._id === requestedParentId)) {
+                setSelectedParent(requestedParentId); setSynced(true);
+              }
+            }} />
+          </label>;})}
         </fieldset>}
-        {(kind === 'create-channel' || kind === 'create-voice-channel' || kind === 'edit-channel') && <label className={styles.field}>Channel topic <span className={styles.optional}>Optional</span><textarea value={topic} maxLength={1024} onChange={e => setTopic(e.target.value)} placeholder="What is this channel for?" rows={3} /></label>}
-        {kind === 'edit-channel' && roles.length > 0 && <fieldset className={styles.permissions}>
-          <legend>Channel permissions</legend>
-          <label className={styles.field}>Role<select value={overwriteRole} onChange={e => setOverwriteRole(e.target.value)}>
-            {roles.map(role => <option key={role._id} value={role._id}>{role.name}</option>)}
-          </select></label>
-          {['view_channel', 'send_messages', 'read_history', 'add_reactions', 'connect', 'speak'].map(permission => {
-            const target = overwrites.find(o => o.type === 'role' && o.id === overwriteRole);
-            const value = target?.allow.includes(permission) ? 'allow' : target?.deny.includes(permission) ? 'deny' : 'inherit';
-            return <label key={permission}><span>{permission.replaceAll('_', ' ')}</span><select className={styles.permissionSelect} value={value} onChange={e => updateOverwrite(permission, e.target.value)}>
-              <option value="inherit">Inherit</option><option value="allow">Allow</option><option value="deny">Deny</option>
-            </select></label>;
-          })}
-        </fieldset>}
-        {kind === 'edit-channel' && <button type="button" className={styles.deleteChannel} disabled={busy} onClick={() => confirmDelete ? void deleteChannel() : setConfirmDelete(true)}>{confirmDelete ? 'Confirm delete channel' : 'Delete channel'}</button>}
+        {editingChannel && <div className={styles.channelTypeInfo}>
+          {channelKinds.find(c => c.type === channel?.type)?.label || 'Channel'} {isCategory ? 'category' : 'channel'} settings
+        </div>}
+        {(creatingChannel || editingChannel) && !isCategory && <label className={styles.field}>Channel topic <span className={styles.optional}>Optional</span><textarea value={topic} maxLength={1024} onChange={e => setTopic(e.target.value)} placeholder="What is this channel for?" rows={3} /></label>}
+        {(creatingChannel || editingChannel) && !isCategory && <label className={styles.field}>Parent category
+          <select value={selectedParent} onChange={e => changeParent(e.target.value)}>
+            <option value="">No category</option>
+            {selectedParent && !categories.some(c => c._id === selectedParent) && <option value={selectedParent}>Current category</option>}
+            {categories.map(category => <option key={category._id} value={category._id}>{category.name}</option>)}
+          </select>
+        </label>}
+        {(creatingChannel || editingChannel) && <label className={styles.field}>Position <span className={styles.optional}>Optional</span>
+          <input type="number" min={1} max={100001} step={1} value={position} onChange={e => setPosition(e.target.value)} placeholder="Default order"/>
+        </label>}
+        {creatingChannel && selectedParent && !isCategory && <p className={styles.help}>This channel will inherit its category permissions. You can customize them after creation.</p>}
+        {editingChannel && !isCategory && selectedParent && <div className={styles.syncBox}>
+          <span className={styles.syncIcon}>{synced ? <Link2 size={19}/> : <Unlink2 size={19}/>}</span>
+          <div><strong>{synced ? 'Synced with category' : 'Custom permissions'}</strong>
+            <small>{synced ? 'Category permission changes apply to this channel.' : 'This channel uses its own permission overrides.'}</small>
+          </div>
+          <button type="button" className={styles.syncButton} onClick={() => changeSync(!synced)}>{synced ? 'Customize' : 'Sync now'}</button>
+        </div>}
+        {editingChannel && (synced && !isCategory
+          ? <p className={styles.help}>Permissions are managed by the parent category. Customize to edit this channel independently.</p>
+          : <fieldset className={styles.permissions}>
+            <legend>{isCategory ? 'Category permissions' : 'Channel permissions'}</legend>
+            <p className={styles.help}>Set overrides for a role or individual member. Inherit uses the permissions from their roles.</p>
+            <label className={styles.field}>Permission target
+              <select value={overwriteTarget} onChange={e => setOverwriteTarget(e.target.value)}>
+                {!overwriteTarget && <option value="">Choose a role or member</option>}
+                <optgroup label="Roles">{roles.map(role => <option key={role._id} value={'role:' + role._id}>{role.name}</option>)}</optgroup>
+                <optgroup label="Members">{permissionMembers.map(member => <option key={member._id} value={'user:' + member._id}>{member.displayName || member.username}</option>)}</optgroup>
+                {overwrites.filter(o => o.type === 'user' ? !permissionMembers.some(u => u._id === o.id) : !roles.some(r => r._id === o.id))
+                  .map(o => <option key={o.type + ':' + o.id} value={o.type + ':' + o.id}>{o.type === 'user' ? 'Member' : 'Role'} {o.id}</option>)}
+              </select>
+            </label>
+            {permissionCursor && <button type="button" className={styles.newRole} disabled={memberLoading} onClick={() => void loadPermissionMembers()}>
+              {memberLoading ? 'Loading members…' : 'Load more members'}
+            </button>}
+            {overwriteTarget && channelPermissions.map(permission => {
+              const [type, id] = overwriteTarget.split(':');
+              const target = overwrites.find(o => o.type === type && o.id === id);
+              const value = target?.allow.includes(permission) ? 'allow' : target?.deny.includes(permission) ? 'deny' : 'inherit';
+              return <label key={permission}><span>{permission.replaceAll('_', ' ')}</span>
+                <select aria-label={permission.replaceAll('_', ' ')} className={styles.permissionSelect} value={value} onChange={e => updateOverwrite(permission, e.target.value)}>
+                  <option value="inherit">Inherit</option><option value="allow">Allow</option><option value="deny">Deny</option>
+                </select>
+              </label>;
+            })}
+          </fieldset>)}
+        {editingChannel && <div className={styles.deleteSection}>
+          {confirmDelete && <p className={styles.help}>{isCategory ? 'Deleting this category moves its channels to the uncategorized list.' : 'Deleting this channel removes its messages permanently.'}</p>}
+          <button type="button" className={styles.deleteChannel} disabled={busy} onClick={() => confirmDelete ? void deleteChannel() : setConfirmDelete(true)}>
+            {confirmDelete ? 'Confirm delete' : isCategory ? 'Delete category' : 'Delete channel'}
+          </button>
+          {confirmDelete && <button type="button" className={styles.newRole} onClick={() => setConfirmDelete(false)}>Cancel deletion</button>}
+        </div>}
       </>}
     </>;
   }
 
   const submitLabel = kind === 'create-guild' ? 'Create server' : kind === 'join-guild' ? 'Join server' : (kind === 'create-channel' || kind === 'create-voice-channel') ? 'Create channel' : kind === 'invite' ? invite ? 'Done' : 'Generate invite' : kind === 'leave' ? 'Leave server' : kind === 'settings' && section === 'roles' ? selectedRole ? 'Save role' : 'Create role' : 'Save changes';
   return <div className={styles.backdrop} onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className={styles.panel} role="dialog" aria-modal="true" aria-labelledby="action-dialog-title" ref={panel}>
-      <div className={styles.heading}><h2 id="action-dialog-title">{kind === 'create-channel' && channelType === 'category' ? 'Create category' : titles[kind]}</h2><button type="button" className={styles.close} aria-label="Close dialog" onClick={onClose}>×</button></div>
+    <div className={styles.panel + ((creatingChannel || editingChannel) ? ' ' + styles.channelPanel : '')} role="dialog" aria-modal="true" aria-labelledby="action-dialog-title" ref={panel}>
+      <div className={styles.heading}><h2 id="action-dialog-title">{kind === 'create-channel' && channelType === 'category' ? 'Create category' : editingChannel && isCategory ? 'Edit category' : titles[kind]}</h2><button type="button" className={styles.close} aria-label="Close dialog" onClick={onClose}>×</button></div>
       <form onSubmit={e => {
         if (kind === 'settings' && section === 'roles') {
           e.preventDefault();
