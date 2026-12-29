@@ -10,7 +10,7 @@ The quickest full-stack setup uses Docker Compose.
 docker compose up --build
 ```
 
-Open http://localhost:3000. The first visit opens an interactive, browser-local demo. Use the top-right workspace menu or User Settings → Sign in or create account to enter the MongoDB-backed workspace. Demo changes stay in browser storage.
+Open http://localhost:3000. When you are signed out, Cordspace displays its welcome screen. Choose **Sign in** to access an existing account or **Get started** to create one. Your workspace opens after authentication and uses the connected MongoDB instance.
 
 To populate the server with a fictional sample workspace, run
 
@@ -18,7 +18,7 @@ To populate the server with a fictional sample workspace, run
 docker compose exec app npm run seed
 ```
 
-Sign in with `alexii_demo@example.test` and `DemoDiscord!2026`. The seed uses stable IDs and preserves existing records. Create separate accounts to test conversations and calls between browsers.
+Sign in with `alexii_demo@example.test` and `DemoDiscord!2026` to explore the seeded workspace. The seed uses stable IDs and preserves existing records. Create separate accounts to test conversations and calls between browsers.
 
 For Node development, use Node 22 or newer and a running MongoDB instance.
 

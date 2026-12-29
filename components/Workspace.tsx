@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
-import { Bell, CircleHelp, LogIn, LogOut, Menu, RotateCcw, Settings, X, Plus, Compass, ArrowLeft } from 'lucide-react';
+import { Bell, CircleHelp, LogIn, LogOut, Menu, Settings, X, Plus, Compass } from 'lucide-react';
 import { api, ApiError, setDemoMode } from '../lib/api';
 import { createSocket } from '../lib/socket';
 import { useVoice } from '../lib/useVoice';
@@ -16,6 +16,7 @@ import Composer from './Composer';
 import ProfilePanel from './ProfilePanel';
 import FriendsView from './FriendsView';
 import AuthScreen from './AuthScreen';
+import WelcomeScreen from './WelcomeScreen';
 import SettingsModal from './SettingsModal';
 import ActionDialogs from './ActionDialogs';
 import MemberList from './MemberList';
@@ -27,7 +28,7 @@ import ModerationPanel from './ModerationPanel';
 import ForumView from './ForumView';
 import styles from './Workspace.module.css';
 
-type Mode = 'loading' | 'demo' | 'account' | 'auth';
+type Mode = 'loading' | 'welcome' | 'account' | 'auth';
 type EditDialog = { message: Message; content: string; deleting?: boolean };
 type MessageResult = { message: Message };
 
@@ -57,6 +58,7 @@ function sound() {
 
 export default function Workspace() {
   const [mode, setMode] = useState<Mode>('loading');
+  const [authMode, setAuthMode] = useState<'login'|'register'>('login');
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [guildId, setGuildId] = useState<string | null>(null);
   const [channelId, setChannelId] = useState<string | null>(null);
@@ -100,9 +102,7 @@ export default function Workspace() {
         setGuildId(selected.guildId || null); setChannelId(id); setPage('chat');
         setProfile(otherUser(selected, bootRef.current?.user._id)); setMembers(Boolean(selected.guildId));
       }
-      const target = [...(boot?.channels || []), ...(boot?.dms || [])].find(c => c._id === id);
-    if (target?.type === 'dm' || target?.type === 'group') { void calls.ring(id, video); return; }
-    setVideoOnJoin(video); setVoiceChannel(id);
+      setVideoOnJoin(video); setVoiceChannel(id);
     },
     onError: message => { setNotice(message); if (noticeTimer.current) clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(''), 4500); }
   });
@@ -140,13 +140,8 @@ export default function Workspace() {
       setPage(first ? 'chat' : 'friends'); setProfile(otherUser(first || null, data.user._id));
     } catch (error) {
       if (requireAccount) throw error;
-      if (!(error instanceof ApiError && error.status === 401)) toast('Server unavailable. Showing the local demo.');
-      const { demoBootstrap, DEMO_CHANNEL_ID } = await import('../lib/demo');
-      setDemoMode(true);
-      const data = demoBootstrap();
-      setBoot(data); applyPreferences(data.user); setMode('demo');
-      setGuildId(null); setChannelId(DEMO_CHANNEL_ID); setPage('chat');
-      setProfile(otherUser(data.dms.find(c => c._id === DEMO_CHANNEL_ID) || null, data.user._id));
+      setBoot(null); setMode('welcome'); setChannelId(null); setGuildId(null);
+      if (!(error instanceof ApiError && error.status === 401)) toast('Unable to reach the workspace. You can still open the welcome screen.');
     }
   }, [toast]);
   useEffect(() => { void initialize(); }, [initialize]);
@@ -223,7 +218,7 @@ export default function Workspace() {
   useEffect(() => {
     const generation = ++messageGeneration.current;
     setMessages([]); setHasMore(false); setReply(null); setTyping([]); setMessageError('');
-    if (!channelId || channel?.type === 'forum' || mode === 'loading' || mode === 'auth' || page !== 'chat') { setLoadingMessages(false); return; }
+    if (!channelId || channel?.type === 'forum' || mode !== 'account' || page !== 'chat') { setLoadingMessages(false); return; }
     setLoadingMessages(true);
     api<{messages: Message[]; hasMore: boolean}>('/channels/' + channelId + '/messages')
       .then(result => {
@@ -351,7 +346,6 @@ export default function Workspace() {
     else if (action === 'channel-info') toast(channel?.topic || 'No channel topic set');
   }
   function call(id: string, video = false) {
-    if (mode === 'demo') { toast('Sign in to a server account to start a real voice or video call.'); setAccountMenu(true); return; }
     if (!connection) { toast('Realtime connection is unavailable. Check the realtime server.'); return; }
     const target = [...(boot?.channels || []), ...(boot?.dms || [])].find(c => c._id === id);
     if (target?.type === 'dm' || target?.type === 'group') { void calls.ring(id, video); return; }
@@ -365,15 +359,16 @@ export default function Workspace() {
     else setPreviewDeafened(v => !v);
   }
   async function signOut() {
-    try { await api('/auth/logout', { method: 'POST' }); } catch { /* Clear the local view even if the server is offline. */ }
+    try { await api('/auth/logout', { method: 'POST' }); }
+    catch { toast('Could not sign out. Check the connection and try again.'); return; }
     setSocket(null); setVoiceChannel(null); setAccountMenu(false); setDemoMode(false);
-    const { demoBootstrap, DEMO_CHANNEL_ID } = await import('../lib/demo');
-    setDemoMode(true); const data = demoBootstrap(); setBoot(data); setMode('demo'); setGuildId(null);
-    setChannelId(DEMO_CHANNEL_ID); setPage('chat'); setProfile(otherUser(data.dms.find(c => c._id === DEMO_CHANNEL_ID) || null, data.user._id));
-    applyPreferences(data.user); setMembers(false);
+    setBoot(null); setChannelId(null); setGuildId(null); setProfile(null); setSettings(false);
+    setDialog(null); setModeration(false); setMessages([]);
+    document.documentElement.dataset.theme = 'dark';
+    setMode('welcome');
   }
-  function openAuth() {
-    setAccountMenu(false); setDemoMode(false); setMode('auth'); setSettings(false); setVoiceChannel(null);
+  function openAuth(initial: 'login'|'register') {
+    setAuthMode(initial); setDemoMode(false); setMode('auth');
   }
   async function authenticated() { await initialize(true); }
   function onSelectSearch(id: string, messageId?: string) {
@@ -382,7 +377,9 @@ export default function Workspace() {
   }
 
   if (mode === 'loading') return <div className={styles.loading}><HomeMark/><span>Loading workspace…</span></div>;
-  if (mode === 'auth') return <><AuthScreen onAuthenticated={authenticated}/><button className={styles.backDemo} onClick={() => void signOut()}><ArrowLeft size={16}/> Return to demo</button></>;
+  if (mode === 'welcome') return <><WelcomeScreen onSignIn={() => openAuth('login')} onRegister={() => openAuth('register')}/>
+    {notice && <div className={styles.toast} role="status">{notice}<button aria-label="Dismiss" onClick={() => setNotice('')}><X size={16}/></button></div>}</>;
+  if (mode === 'auth') return <AuthScreen initialMode={authMode} onBack={() => setMode('welcome')} onAuthenticated={authenticated}/>;
   if (!boot) return null;
   const muted = voiceChannel ? voice.muted : previewMuted;
   const deafened = voiceChannel ? voice.deafened : previewDeafened;
@@ -395,11 +392,9 @@ export default function Workspace() {
         <button title="Notifications" aria-label="Notifications" onClick={() => navigate('notifications')}><Bell size={16}/></button>
         <button title="Workspace menu" aria-label="Workspace menu" onClick={() => setAccountMenu(v => !v)}><CircleHelp size={17}/></button>
         {accountMenu && <div className={styles.accountMenu}>
-          <strong>{mode === 'demo' ? 'Local demo workspace' : label(boot.user)}</strong>
-          {mode === 'demo' ? <><button onClick={openAuth}><LogIn size={16}/> Sign in or create account</button>
-            <button onClick={() => { void import('../lib/demo').then(m => { m.resetDemo(); void initialize(); }); setAccountMenu(false); }}><RotateCcw size={16}/> Reset demo</button></>
-            : <><button onClick={() => { setSettings(true); setAccountMenu(false); }}><Settings size={16}/> User settings</button>
-              <button onClick={() => void signOut()}><LogOut size={16}/> Sign out</button></>}
+          <strong>{label(boot.user)}</strong>
+          <button onClick={() => { setSettings(true); setAccountMenu(false); }}><Settings size={16}/> User settings</button>
+          <button onClick={() => void signOut()}><LogOut size={16}/> Sign out</button>
         </div>}
       </div>
     </div>
@@ -444,8 +439,8 @@ export default function Workspace() {
     <CallOverlay calls={calls} users={allUsers}/>
     {moderation && guild && <ModerationPanel guild={guild} onClose={() => setModeration(false)} onRefresh={refresh}/>}
     {settings && <SettingsModal user={boot.user} onClose={() => setSettings(false)}
-      accountLabel={mode === 'demo' ? 'Sign in or create account' : 'Sign out'}
-      onAccount={() => { setSettings(false); if (mode === 'demo') openAuth(); else void signOut(); }} onUpdated={async user => {
+      accountLabel="Sign out"
+      onAccount={() => { setSettings(false); void signOut(); }} onUpdated={async user => {
       setBoot(current => current && ({ ...current, user })); applyPreferences(user);
     }}/>}
     <ActionDialogs action={dialog} guild={guild} channel={dialogChannel} onClose={() => setDialog(null)} onDone={dialogDone}/>
