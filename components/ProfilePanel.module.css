@@ -117,3 +117,8 @@
 @media (max-width: 800px) {
   .panel { position: absolute; z-index: 20; right: 0; top: 45px; bottom: 0; width: min(304px, 85vw); box-shadow: 0 8px 24px #0006; }
 }
+
+.activity { margin-top: 16px; padding: 10px 12px; border-radius: 8px; background: #2a2c30; }
+.activity h3 { margin: 0 0 5px; font-size: 12px; text-transform: uppercase; color: #aeb2ba; }
+.activity p { margin: 0 0 8px; color: #d5d7dc; font-size: 13px; }
+.activity button { border: 0; border-radius: 5px; color: white; background: #248e5a; padding: 6px 10px; cursor: pointer; }

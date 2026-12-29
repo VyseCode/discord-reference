@@ -325,13 +325,16 @@ export default function Workspace() {
       if (typingTimer.current) clearTimeout(typingTimer.current);
       typingTimer.current = setTimeout(() => setTyping([]), 3500);
     });
-    s.on('presence:update', ({ userId, status }: {userId: string; status: User['status']}) => {
-      const updateUser = (u: User) => u._id === userId ? { ...u, status } : u;
+    s.on('presence:update', ({ userId, status, activity }: {userId: string; status: User['status']; activity?: User['activity']}) => {
+      const updateUser = (u: User) => u._id === userId ? { ...u, status, activity: activity || null } : u;
       setBoot(current => current && ({ ...current,
         dms: current.dms.map(c => ({ ...c, recipients: c.recipients?.map(updateUser) })),
         friends: current.friends.map(r => ({ ...r, user: r.user && updateUser(r.user) })),
+        incoming: current.incoming.map(r => ({ ...r, user: r.user && updateUser(r.user) })),
+        outgoing: current.outgoing.map(r => ({ ...r, user: r.user && updateUser(r.user) })),
+        blocked: current.blocked.map(r => ({ ...r, user: r.user && updateUser(r.user) })),
       }));
-      setProfile(current => current?._id === userId ? { ...current, status } : current);
+      setProfile(current => current?._id === userId ? { ...current, status, activity: activity || null } : current);
     });
     s.on('access:revoked', ({ channelId: revoked }: {channelId: string}) => {
       toast('Channel access changed.');
@@ -541,6 +544,8 @@ export default function Workspace() {
     if (!profile) return;
     try {
       if (action === 'message') { await startDM(profile); return; }
+      if (action === 'join-voice' && profile.activity?.type === 'voice') { joinVoiceActivity(profile); setFullProfile(false); return; }
+      if (action === 'join-voice' && profile.activity?.type === 'voice') { call(profile.activity.channelId); setFullProfile(false); return; }
       if (action === 'full-profile') { setFullProfile(true); return; }
       if (action === 'mutual-guilds') { toast('Mutual servers are shown on the profile'); return; }
       if (action === 'copy-id') { await navigator.clipboard.writeText(profile._id); toast('User ID copied'); return; }
@@ -554,6 +559,13 @@ export default function Workspace() {
       void socialAction(recipient, action);
     } else if (action === 'pins') navigate('pins');
     else if (action === 'channel-info') toast(channel?.topic || 'No channel topic set');
+  }
+  function joinVoiceActivity(user: User) {
+    if (user.activity?.type !== 'voice') return;
+    const target = bootRef.current?.channels.find(c => c._id === user.activity?.channelId);
+    if (!target || target.type !== 'voice') { toast('That voice channel is no longer available.'); void refresh().catch(() => {}); return; }
+    visit(channelPath(target));
+    call(target._id);
   }
   function call(id: string, video = false) {
     if (voiceChannel === id) { setVoiceStageOpen(true); return; }
@@ -692,7 +704,8 @@ export default function Workspace() {
                 onTyping={() => socket?.emit('typing:start', { channelId })}/>}
           </div>}
         </> : page === 'friends' ? <FriendsView friends={boot.friends} incoming={boot.incoming} outgoing={boot.outgoing} blocked={boot.blocked}
-              onRefresh={refresh} onDM={async u => { try { await startDM(u); } catch (e) { toast(e instanceof Error ? e.message : 'Unable to open DM'); } }}/>
+              onRefresh={refresh} onJoinVoice={joinVoiceActivity}
+              onDM={async u => { try { await startDM(u); } catch (e) { toast(e instanceof Error ? e.message : 'Unable to open DM'); } }}/>
           : page === 'unavailable' || page === 'not-found' ? <div className={styles.routeError} role="status">
               <h2>{page === 'not-found' ? 'Page not found' : 'Conversation unavailable'}</h2>
               <p>{page === 'not-found' ? 'This address does not match a Cordspace page.' : 'This conversation may have been removed, or you may not have access.'}</p>

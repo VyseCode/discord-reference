@@ -72,6 +72,10 @@ export default function ProfilePanel({ user, onClose, onAction, mutualGuilds = [
         <h2>{user.displayName || user.username} <UserBadge user={user}/></h2>
         <div className={styles.username}>{user.username}</div>
         {user.customStatus && <div className={styles.customStatus}>{user.customStatus}</div>}
+        {user.activity?.type === 'voice' && <section className={styles.activity} aria-label="Current activity">
+          <h3>In Voice</h3><p>{user.activity.channelName} · {user.activity.guildName}</p>
+          <button onClick={() => action('join-voice')}>Join voice</button>
+        </section>}
         {user.bio && <section className={styles.section}><h3>About Me</h3><p>{user.bio}</p></section>}
         {mutualGuilds.length > 0 && <button className={styles.mutual} onClick={() => action('mutual-guilds')}>
           <span className={styles.guildIcon}>{mutualGuilds[0].icon ? <img src={mutualGuilds[0].icon} alt="" /> : mutualGuilds[0].name.slice(0, 1).toUpperCase()}</span>

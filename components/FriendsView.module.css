@@ -89,3 +89,5 @@
   .body { padding: 14px 10px; }
   .tab { padding: 5px; }
 }
+
+.voiceActivity { display: block; color: #35b77a !important; font-size: 12px; }

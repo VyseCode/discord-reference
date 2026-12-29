@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, Ellipsis, MessageCircle, Search, UserRoundPlus, UsersRound, X } from 'lucide-react';
+import { Check, ChevronDown, Ellipsis, Headphones, MessageCircle, Search, UserRoundPlus, UsersRound, X } from 'lucide-react';
 import type { Relationship, User } from '../lib/types';
 import { Avatar } from './Avatar';
 import { api } from '../lib/api';
@@ -15,13 +15,14 @@ type Props = {
   blocked: Relationship[];
   onRefresh: () => Promise<void>;
   onDM: (user: User) => Promise<void>;
+  onJoinVoice?: (user: User) => void;
 };
 
 async function socialRequest(path: string, method: string, body?: unknown) {
   return api('/social' + path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 }
 
-export function FriendsView({ friends, incoming, outgoing, blocked, onRefresh, onDM }: Props) {
+export function FriendsView({ friends, incoming, outgoing, blocked, onRefresh, onDM, onJoinVoice }: Props) {
   const [tab, setTab] = useState<Tab>('online');
   const [query, setQuery] = useState('');
   const [username, setUsername] = useState('');
@@ -108,10 +109,12 @@ export function FriendsView({ friends, incoming, outgoing, blocked, onRefresh, o
                   <div className={styles.row} key={r._id}>
                     <div className={styles.person}>
                       <Avatar user={user} size={40} status />
-                      <div className={styles.names}><strong>{name}</strong><span>{kind === 'incoming' ? 'Incoming Friend Request' : kind === 'outgoing' ? 'Outgoing Friend Request' : kind === 'blocked' ? 'Blocked' : user.customStatus || ({ online: 'Online', idle: 'Idle', dnd: 'Do Not Disturb', offline: 'Offline', invisible: 'Offline' }[user.status || 'offline'])}</span></div>
+                      <div className={styles.names}><strong>{name}</strong><span>{kind === 'incoming' ? 'Incoming Friend Request' : kind === 'outgoing' ? 'Outgoing Friend Request' : kind === 'blocked' ? 'Blocked' : user.customStatus || ({ online: 'Online', idle: 'Idle', dnd: 'Do Not Disturb', offline: 'Offline', invisible: 'Offline' }[user.status || 'offline'])}</span>
+                        {kind === 'friend' && user.activity?.type === 'voice' && <span className={styles.voiceActivity} title={`In voice in ${user.activity.channelName} · ${user.activity.guildName}`}>♬ In {user.activity.channelName} · {user.activity.guildName}</span>}</div>
                     </div>
                     <div className={styles.actions}>
                       {kind === 'friend' && <button className={styles.icon} title="Send Message" aria-label={'Message ' + name} disabled={busy} onClick={() => void run(async () => { await onDM(user); })}><MessageCircle size={20} fill="currentColor" /></button>}
+                      {kind === 'friend' && user.activity?.type === 'voice' && onJoinVoice && <button className={styles.icon} title={`Join ${name} in ${user.activity.channelName}`} aria-label={`Join ${name} in voice`} disabled={busy} onClick={() => onJoinVoice(user)}><Headphones size={19}/></button>}
                       {kind === 'incoming' && <>
                         <button className={styles.icon} title="Accept" aria-label={'Accept ' + name} disabled={busy} onClick={() => void run(() => relationshipAction(r._id, 'accept'))}><Check size={20} /></button>
                         <button className={styles.icon} title="Reject" aria-label={'Reject ' + name} disabled={busy} onClick={() => void run(() => relationshipAction(r._id, 'reject'))}><X size={20} /></button>

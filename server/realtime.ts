@@ -151,7 +151,14 @@ async function main() {
         if (!Array.isArray(body.userIds) || !body.userIds.length || body.userIds.length > 100 || !body.userIds.every(validId)) {
           return send(res, 400, { error: "Invalid users" });
         }
-        io.to([...new Set(body.userIds)].map(userRoom)).emit("social:update", {});
+        const userIds = [...new Set(body.userIds)];
+        io.to(userIds.map(userRoom)).emit("social:update", {});
+        // A relationship may have just become a friendship while one user is
+        // already in voice. Re-announce each profile so the new friend gets
+        // the current shared-server voice activity immediately.
+        for (let index = 0; index < userIds.length; index += 8) {
+          await Promise.all(userIds.slice(index, index + 8).map(userId => announcePresence(userId)));
+        }
       } else if (pathname === "/internal/presence") {
         if (!validId(body.userId)) return send(res, 400, { error: "Invalid user" });
         await announcePresence(body.userId);
@@ -328,6 +335,7 @@ async function main() {
         scheduleVoiceRoster(guildId, old);
       }
       io.to(voiceRoom(old)).emit("voice:peer-left", { socketId: socket.id, userId });
+      void announcePresence(userId);
     };
 
     socket.on("channel:join", async (input: { channelId?: string }, ack?: (result: unknown) => void) => {
@@ -415,6 +423,7 @@ async function main() {
         const members = await io.in(voiceRoom(id)).fetchSockets();
         ack?.({ ok: true, peers: members.filter(s => s.id !== socket.id).map(peer) });
         socket.to(voiceRoom(id)).emit("voice:peer-joined", peer(socket));
+        void announcePresence(userId);
       });
     });
     socket.on("voice:leave", () => voiceTask(leaveVoice));
@@ -697,6 +706,7 @@ async function main() {
           scheduleVoiceRoster(guildId, id);
           io.to(voiceRoom(id)).emit("voice:peer-left", { socketId: socket.id, userId });
           socket.emit("access:revoked", { channelId: id });
+          void announcePresence(userId);
         }
       }
     }
@@ -728,12 +738,25 @@ async function main() {
     if (validId(userId) && user && user._id === userId) updateLocalVoiceProfile(userId, user);
   });
 
+  async function syncFriendPresence(userId: string) {
+    try {
+      const friends: any[] = await Relationship.find({
+        type: "friend", $or: [{ userId }, { recipientId: userId }],
+      }).select("userId recipientId").sort({ _id: 1 }).limit(200).lean();
+      const friendIds = [...new Set(friends.map(relation =>
+        String(relation.userId) === userId ? String(relation.recipientId) : String(relation.userId)))];
+      for (let index = 0; index < friendIds.length; index += 8) {
+        await Promise.all(friendIds.slice(index, index + 8).map(friendId => announcePresence(friendId)));
+      }
+    } catch { /* The current session can still refresh through realtime events. */ }
+  }
+
   async function announcePresence(userId: string) {
     try {
       const [sockets, user, guilds, relationships] = await Promise.all([
         io.in(userRoom(userId)).fetchSockets(),
         User.findById(userId).lean(),
-        Guild.find({ memberIds: userId }).select("memberIds").lean(),
+        Guild.find({ $or: [{ memberIds: userId }, { ownerId: userId }] }).select("memberIds ownerId").lean(),
         Relationship.find({ type: "friend", $or: [{ userId }, { recipientId: userId }] }).select("userId recipientId").lean(),
       ]);
       if (!user) return;
@@ -743,14 +766,46 @@ async function main() {
       const status = sockets.length && !["invisible", "offline"].includes((user as any).status)
         ? (user as any).status || "online" : "offline";
       const safeUser = { ...publicUser(user), status };
+      const friendRecipients = new Set<string>();
+      for (const relation of relationships as any[]) {
+        friendRecipients.add(String(relation.userId) === userId ? String(relation.recipientId) : String(relation.userId));
+      }
+      const activeVoice = sockets.filter(socket => socket.data.voiceChannelId && socket.data.voiceGuildId);
+      const channelIds = [...new Set(activeVoice.map(socket => String(socket.data.voiceChannelId)))];
+      const voiceChannels: any[] = channelIds.length
+        ? await Channel.find({ _id: { $in: channelIds }, type: 'voice' }).select('guildId name').lean()
+        : [];
+      const guildIds = [...new Set(voiceChannels.map(channel => String(channel.guildId)).filter(Boolean))];
+      const guildRows: any[] = guildIds.length
+        ? await Guild.find({ _id: { $in: guildIds } }).select('name ownerId memberIds defaultRoleId').lean()
+        : [];
+      const guildById = new Map(guildRows.map(guild => [String(guild._id), guild]));
+      const voiceAccess = new Map<string, Awaited<ReturnType<typeof guildVoiceAccess>>>();
+      for (const guildId of guildIds) voiceAccess.set(guildId, await guildVoiceAccess(guildId));
+      const activityFor = (recipientId: string) => {
+        if (status === "offline" || !friendRecipients.has(recipientId)) return null;
+        for (const channel of voiceChannels) {
+          const guildId = String(channel.guildId || '');
+          const access = voiceAccess.get(guildId);
+          if (!access?.member(recipientId) || !access.visible(recipientId).some(item => String(item._id) === String(channel._id))) continue;
+          const guild = guildById.get(guildId);
+          if (!guild) continue;
+          return { type: 'voice' as const, guildId, guildName: guild.name, channelId: String(channel._id), channelName: channel.name };
+        }
+        return null;
+      };
       const recipients = new Set<string>();
-      for (const guild of guilds as any[]) for (const member of guild.memberIds || []) recipients.add(String(member));
+      for (const guild of guilds as any[]) {
+        for (const member of guild.memberIds || []) recipients.add(String(member));
+        if (guild.ownerId) recipients.add(String(guild.ownerId));
+      }
       for (const relation of relationships as any[]) {
         recipients.add(String(relation.userId) === userId ? String(relation.recipientId) : String(relation.userId));
       }
       recipients.delete(userId);
       for (const recipient of recipients) io.to(userRoom(recipient)).emit("presence:update", {
         userId, online: status !== "offline", status, user: safeUser,
+        activity: activityFor(recipient),
       });
     } catch { /* presence is best effort */ }
   }
