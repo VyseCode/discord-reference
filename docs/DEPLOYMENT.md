@@ -14,16 +14,9 @@ The Compose defaults are for local development only. For an internet-facing depl
 
 ## Local Node development
 
-Use Node.js 22 and npm. Start MongoDB and Redis with `docker compose up -d mongo redis`, copy `.env.example` to `.env.local`, and set unique secrets. Run `npm ci`, then run `npm run dev` and `npm run realtime` in separate terminals. The realtime process reads environment variables from its process environment. To load the same local file in a shell, use
+Use Node.js 22.9 or newer and npm. Start MongoDB and Redis with `docker compose up -d mongo redis`, copy `.env.example` to `.env.local`, and set unique secrets. Run `npm ci`, then run `npm run dev` and `npm run realtime:dev` in separate terminals. Both read `.env.local`. The realtime development command watches its source files and restarts the Socket.IO process on changes.
 
-```sh
-set -a
-source .env.local
-set +a
-npm run realtime
-```
-
-The local Next.js process loads `.env.local` automatically. Run `npm run build` and `npm run start` to check a production build. If using HTTP locally with a production build, set `AUTH_COOKIE_SECURE=false`.
+After switching release branches or editing `.env.local`, restart both processes and reload open tabs so the browser and Socket.IO server use the same release and settings. For a production build, run `npm run build` and `npm run start` alongside `npm run realtime`. If using HTTP locally with a production build, set `AUTH_COOKIE_SECURE=false`.
 
 ## Public deployment
 

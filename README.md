@@ -20,17 +20,17 @@ docker compose exec app npm run seed
 
 Sign in with `alexii_demo@example.test` and `DemoDiscord!2026` to explore the seeded workspace. The seed uses stable IDs and preserves existing records. Create separate accounts to test conversations and calls between browsers.
 
-For Node development, use Node 22 or newer and a running MongoDB instance.
+For Node development, use Node 22.9 or newer and a running MongoDB instance.
 
 ```sh
 npm ci
 cp .env.example .env.local
 # Set unique secrets and your MongoDB connection in .env.local.
 npm run seed
-npm run realtime
+npm run realtime:dev
 ```
 
-Run `npm run dev` in another terminal. Redis is optional for a single realtime process. Remove `REDIS_URL` from the local environment file if Redis is unavailable.
+Run `npm run dev` in another terminal. The realtime development command restarts Socket.IO when its code changes. Stop any older `npm run realtime` process before switching to watch mode. After switching release branches or editing `.env.local`, restart both processes and reload open tabs. Redis is optional for a single realtime process. Remove `REDIS_URL` from the local environment file if Redis is unavailable.
 
 ## Features
 

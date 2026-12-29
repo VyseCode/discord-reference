@@ -99,9 +99,9 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
       </Link>
       {canEdit(channel as Channel) && <button className={styles.channelMore} onClick={() => manage(`edit-channel:${channel._id}`)} title="Edit channel" aria-label={`Edit ${channel.name}`}><MoreHorizontal size={16} /></button>}
       </div>
-      {participants.length > 0 && <div className={styles.voiceMembers} aria-label={`Participants in ${channel.name}`}>
+      {participants.length > 0 && <div className={styles.voiceMembers} role="group" aria-label={`Participants in ${channel.name}`}>
         {Array.from(new Map(participants.map(member => [member.userId, member])).values()).map(member =>
-          <button key={member.userId} className={styles.voiceMember} title={member.user?.displayName || member.user?.username || 'Voice participant'}
+          <button key={member.userId} type="button" className={styles.voiceMember} title={member.user?.displayName || member.user?.username || 'Voice participant'}
             onClick={() => member.user && onVoiceUser?.(member.user)} disabled={!member.user || !onVoiceUser}>
             {member.user?.avatar
               ? <img className={styles.voiceAvatar} src={member.user.avatar} alt="" />

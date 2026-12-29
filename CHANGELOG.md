@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- Load current friend voice activity on connect and keep it visible across workspace refreshes.
+- Refresh voice rosters on reconnect and when returning to the server tab. Show confirmed local participants while a roster loads.
+- Add a watch command for the local realtime service.
+
 ## 0.7.0
 
 - Show mutual server friends when they are in a voice channel.

@@ -1,12 +1,13 @@
 {
   "name": "cordspace",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
     "build": "next build --webpack",
     "start": "next start",
     "realtime": "tsx --env-file-if-exists=.env.local server/realtime.ts",
+    "realtime:dev": "tsx watch --clear-screen=false --env-file-if-exists=.env.local server/realtime.ts",
     "seed": "tsx --env-file-if-exists=.env.local scripts/seed.ts",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit"
