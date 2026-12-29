@@ -1,0 +1,133 @@
+.screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 15% 100%, #5367df 0%, transparent 43%), radial-gradient(ellipse at 95% 0%, #8278ef 0%, transparent 43%), linear-gradient(135deg, #3345a9, #4658c4 48%, #272c76);
+  color: #f2f3f5;
+  padding: 84px 20px 36px;
+  box-sizing: border-box;
+}
+.brand {
+  position: absolute;
+  top: 24px;
+  left: 30px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #fff;
+  font-weight: 800;
+  font-size: 22px;
+  letter-spacing: -.7px;
+  z-index: 1;
+}
+.brand svg { width: 34px; height: 26px; }
+.orbOne, .orbTwo {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  border: 34px solid #ffffff0b;
+  border-radius: 50%;
+}
+.orbOne { width: 490px; height: 490px; left: -210px; bottom: -260px; box-shadow: 0 0 0 45px #ffffff08, 0 0 0 95px #ffffff06; }
+.orbTwo { width: 360px; height: 360px; right: -150px; top: 12%; box-shadow: 0 0 0 45px #ffffff08, 0 0 0 95px #ffffff06; }
+.card {
+  width: min(100%, 430px);
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: #313338;
+  box-shadow: 0 18px 55px #10132e66, 0 2px 8px #10132e40;
+  padding: 32px;
+  text-align: center;
+}
+.cardMark {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 16px;
+  display: grid;
+  place-items: center;
+  background: #5865f2;
+  color: #fff;
+  border-radius: 16px;
+}
+.cardMark svg { width: 32px; height: 24px; }
+.card h1 { margin: 0; font-size: 24px; line-height: 1.25; color: #f2f3f5; font-weight: 700; }
+.subtitle { margin: 8px 0 26px; color: #b5bac1; font-size: 15px; line-height: 1.45; }
+.form { text-align: left; }
+.field { display: block; margin: 0 0 18px; }
+.field > span {
+  display: block;
+  margin-bottom: 8px;
+  color: #b5bac1;
+  font-size: 12px;
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: .35px;
+}
+.field b { color: #f23f43; }
+.field input {
+  display: block;
+  width: 100%;
+  height: 42px;
+  box-sizing: border-box;
+  border: 1px solid #1e1f22;
+  border-radius: 4px;
+  background: #1e1f22;
+  color: #f2f3f5;
+  font: inherit;
+  font-size: 15px;
+  padding: 10px 12px;
+  outline: none;
+}
+.field input::placeholder { color: #80848e; }
+.field input:focus { border-color: #00a8fc; }
+.password { position: relative; }
+.password input { padding-right: 44px; }
+.password button {
+  position: absolute;
+  right: 5px;
+  top: 4px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #b5bac1;
+  cursor: pointer;
+}
+.submit {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 4px;
+  padding: 12px;
+  color: white;
+  background: #5865f2;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 22px;
+}
+.submit:hover { background: #4752c4; }
+.submit:disabled { opacity: .65; cursor: wait; }
+.switch { font-size: 14px; margin: 12px 0 0; color: #b5bac1; }
+.switch button {
+  font: inherit;
+  border: 0;
+  padding: 0;
+  color: #00a8fc;
+  background: none;
+  cursor: pointer;
+}
+.switch button:hover { text-decoration: underline; }
+.error { color: #ff858a; font-size: 14px; margin: 0 0 12px; }
+@media (max-width: 500px) {
+  .screen { padding: 76px 16px 24px; }
+  .brand { top: 20px; left: 20px; }
+  .card { padding: 24px; }
+}

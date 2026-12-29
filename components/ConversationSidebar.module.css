@@ -1,0 +1,36 @@
+.sidebar{width:var(--dm-sidebar-width,303px);min-width:var(--dm-sidebar-width,303px);height:100%;display:flex;flex-direction:column;background:#141517;color:#94969d;position:relative;overflow:hidden}
+.sidebar button{font:inherit;border:0;color:inherit;cursor:pointer;background:none}
+.scroll{overflow-y:auto;overflow-x:hidden;flex:1;min-height:0;padding:8px 8px 12px;scrollbar-width:thin;scrollbar-color:#303136 transparent}
+.sidebar .find{height:32px;width:100%;border-radius:8px;background:#232528;color:#e1e2e5;font-size:14px;font-weight:500;white-space:nowrap}
+.sidebar .find:hover{background:#303136}
+.nav{padding:12px 0 13px;border-bottom:1px solid #2b2c2f;display:flex;flex-direction:column;gap:2px}
+.sidebar .navItem,.sidebar .dm{display:flex;align-items:center;text-align:left;width:100%;border-radius:8px;gap:12px}
+.sidebar .navItem{height:38px;padding:0 9px;font-size:16px;font-weight:500}
+.navItem svg{color:#a4a6ad;flex-shrink:0}
+.navItem span{flex:1}
+.navItem small{background:#f2f3f5;color:#242529;border-radius:12px;padding:1px 9px;font-size:11px;font-weight:700}
+.sidebar .navItem:hover,.sidebar .dm:hover,.sidebar .expand:hover,.sidebar .add:hover{color:#e4e5e8;background:#242629}
+.dmHeading{height:43px;display:flex;align-items:center;justify-content:space-between;padding:0 8px}
+.sidebar .expand{font-size:14px;font-weight:600;padding:0}
+.sidebar .add{width:24px;height:24px;display:grid;place-items:center;border-radius:4px}
+.add svg{width:17px;height:17px}
+.dms{display:flex;flex-direction:column;gap:2px}
+.sidebar .dm{height:42px;padding:0 8px;gap:12px;font-size:16px;font-weight:500}
+.sidebar .selected{background:#2b2d31;color:#f2f3f5}
+.dmName,.userText strong,.userText small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.avatar{display:inline-flex;align-items:center;justify-content:center;position:relative;flex-shrink:0;border-radius:50%;background:#5865f2;color:#fff;font-weight:700;line-height:1}
+.avatar img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.avatar i{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border:3px solid #141517;border-radius:50%;box-sizing:content-box;transform:scale(.86);transform-origin:bottom right}
+.avatar .status_online{background:#23a55a}.avatar .status_idle{background:#f0b232}.avatar .status_dnd{background:#f23f43}.avatar .status_offline{background:#80838c}
+.userPanel{height:58px;margin:0 8px 8px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;background:#222427;padding:0 6px;gap:4px;flex-shrink:0}
+.sidebar .identity{display:flex;align-items:center;gap:8px;min-width:0;text-align:left;padding:3px;border-radius:5px;flex:1}
+.identity:hover{background:#303136}
+.userText{min-width:0;display:flex;flex-direction:column;gap:3px}
+.userText strong{font-size:14px;color:#f2f3f5;font-weight:600}.userText small{font-size:11px;color:#b5b7bd;text-transform:capitalize}
+.controls{display:flex;align-items:center;flex-shrink:0}
+.controls button{height:30px;width:27px;display:grid;place-items:center;border-radius:5px;padding:0}
+.controls button:hover{background:#383a40;color:#e4e5e8}
+.controls button svg{width:18px;height:18px}
+.controls .chevron{width:15px}.controls .chevron svg{width:13px;height:13px}
+.controls .off{color:#f23f43}
+@media(max-width:900px){.sidebar{--dm-sidebar-width:230px}}

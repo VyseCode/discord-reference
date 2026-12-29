@@ -1,0 +1,29 @@
+.outer { position: relative; margin: 0 16px 24px; flex: 0 0 auto; color: #dbdee1; }
+.form { display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 0 14px; background: #24262a; border: 1px solid #33363b; border-radius: 9px; }
+.form textarea { flex: 1; min-width: 0; max-height: 180px; resize: none; border: 0; outline: 0; background: transparent; color: #dbdee1; font: inherit; font-size: 15px; line-height: 22px; padding: 13px 0; overflow-y: auto; }
+.form textarea::placeholder { color: #85888f; }
+.form button, .reply button, .attachment button, .panelTitle button, .error button { display: inline-flex; align-items: center; justify-content: center; color: #b5bac1; border: 0; background: none; padding: 0; cursor: pointer; }
+.form button:hover, .reply button:hover, .panelTitle button:hover { color: #f2f3f5; }
+.form .add { color: #24262a; background: #b5bac1; border-radius: 50%; width: 22px; height: 22px; flex: 0 0 22px; }
+.form .add:hover { background: #f2f3f5; color: #24262a; }
+.tools { display: flex; align-items: center; gap: 13px; }
+.gifButton { font-size: 10px; font-weight: 800; border-radius: 3px !important; width: 18px; height: 15px; background: #b5bac1 !important; color: #24262a !important; }
+.reply { display: flex; align-items: center; gap: 7px; padding: 9px 12px; background: #24262a; border: 1px solid #33363b; border-bottom: 0; border-radius: 9px 9px 0 0; font-size: 13px; color: #b5bac1; }
+.reply span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.reply strong { color: #f2f3f5; }
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; background: #24262a; padding: 10px; border-radius: 8px 8px 0 0; }
+.attachment { display: flex; align-items: center; gap: 8px; border-radius: 5px; background: #303238; padding: 8px; font-size: 13px; }
+.panel { position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 10; width: min(340px, 95%); max-height: 360px; overflow: auto; background: #24262a; border: 1px solid #383a40; border-radius: 9px; box-shadow: 0 8px 30px #0007; padding: 12px; }
+.panelTitle { display: flex; align-items: center; justify-content: space-between; font-weight: 700; padding: 2px 3px 10px; }
+.emojiGrid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+.emojiGrid button { background: transparent; border: 0; cursor: pointer; font-size: 21px; padding: 5px 1px; border-radius: 5px; }
+.emojiGrid button:hover, .option:hover { background: #37393e; }
+.gifForm { display: flex; gap: 6px; }
+.gifForm input { flex: 1; min-width: 0; border: 1px solid #45474e; border-radius: 5px; background: #1a1b1e; color: #eee; padding: 8px; }
+.gifForm button, .option { display: flex; align-items: center; gap: 5px; cursor: pointer; border: 0; border-radius: 5px; color: #eee; padding: 8px; background: #4245a9; }
+.option { background: transparent; width: 100%; }
+.error { display: flex; align-items: center; justify-content: space-between; padding: 6px 3px; color: #f88c91; font-size: 13px; }
+.dropOverlay { position: absolute; inset: 0; z-index: 11; display: grid; place-items: center; background: #303563ed; border: 2px dashed #858bf5; border-radius: 8px; pointer-events: none; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 700px) { .outer { margin: 0 8px 10px; } .form { gap: 9px; padding: 0 10px; } .tools { gap: 8px; } }
