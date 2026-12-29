@@ -1,0 +1,68 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+}
+.panel {
+  position: absolute;
+  top: 45px;
+  right: 12px;
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100dvh - 60px);
+  display: flex;
+  flex-direction: column;
+  color: #f2f3f5;
+  background: #242529;
+  border: 1px solid #383a40;
+  border-radius: 12px;
+  box-shadow: 0 12px 35px #0008;
+  overflow: hidden;
+}
+.pins { top: 96px; max-height: calc(100dvh - 112px); }
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #37393e;
+}
+.header h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 650; }
+.icon { display: grid; place-items: center; color: #b5bac1; }
+.body { min-height: 0; overflow-y: auto; padding: 12px; }
+.item {
+  background: #2d2f34;
+  border: 1px solid #393b42;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 8px;
+}
+.item p { color: #dbdee1; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; margin: 8px 0 10px; }
+.meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 9px; }
+.meta strong { font-size: 14px; }
+.meta time { color: #a0a3ad; font-size: 11px; }
+.actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; }
+.iconButton, .action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  color: #c4c8d0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.iconButton { width: 30px; height: 30px; flex: none; }
+.action { padding: 6px 9px; font-size: 12px; font-weight: 600; background: #373940; color: #e4e6eb; }
+.iconButton:hover, .action:hover { color: white; background: #43454d; }
+.action:disabled, .iconButton:disabled { opacity: .5; cursor: not-allowed; }
+.markAll { margin: 0 0 12px; }
+.unread { border-left: 3px solid #7983ff; }
+.empty { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #aeb1bb; text-align: center; padding: 26px 12px; margin: 0; font-size: 13px; }
+.empty strong { color: #e3e5e8; font-size: 15px; }
+.error { padding: 10px; border-radius: 6px; background: #492a2d; color: #ffb4bb; margin-bottom: 10px; }
+.error button { color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+@media (max-height: 420px) {
+  .panel, .pins { top: 8px; max-height: calc(100dvh - 16px); }
+}

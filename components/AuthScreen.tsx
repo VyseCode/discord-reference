@@ -10,6 +10,7 @@ type Props = {
   onAuthenticated: (user: User) => Promise<void> | void;
   initialMode?: 'login' | 'register';
   onBack?: () => void;
+  onSwitchMode?: (mode: 'login'|'register') => void;
 };
 
 function BrandMark() {
@@ -22,7 +23,7 @@ function BrandMark() {
   );
 }
 
-export default function AuthScreen({ onAuthenticated, initialMode = 'login', onBack }: Props) {
+export default function AuthScreen({ onAuthenticated, initialMode = 'login', onBack, onSwitchMode }: Props) {
   const [register, setRegister] = useState(initialMode === 'register');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -32,6 +33,7 @@ export default function AuthScreen({ onAuthenticated, initialMode = 'login', onB
   const [error, setError] = useState('');
 
   function switchMode() {
+    if (onSwitchMode) { onSwitchMode(register ? 'login' : 'register'); return; }
     setRegister(value => !value);
     setError('');
     setVisible(false);

@@ -42,6 +42,20 @@ Run `npm run dev` in another terminal. Redis is optional for a single realtime p
 - Voice, camera and screen sharing using WebRTC, with optional LiveKit SFU support
 - Community quests, virtual credits, cosmetic purchases and equipped profile rewards
 
+## Navigation
+
+The workspace uses shareable URLs and supports browser back/forward and refresh.
+
+- `/channels/@me` opens Friends.
+- `/channels/@me/<dm-id>` opens a direct or group conversation.
+- `/channels/<server-id>/<channel-id>` opens a server channel.
+- Append `/<message-id>` to jump to a message or forum post.
+- `/shop`, `/quest-home`, `/nitro` and `/discover` open utility pages.
+
+Settings, search, pins and the inbox panel open over the current view. The inbox also has a direct `/notifications` route. Links require an account with access to the conversation. A signed-out visitor can sign in and return to the original link.
+
+See [navigation design](docs/NAVIGATION.md) for the route and overlay decisions.
+
 ## Scale and deployment
 
 For an SFU locally, run

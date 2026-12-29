@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { authPath, dmPath, guildPath, homePath, messagePath, parseNavigation, safeNavigationReturn, utilityPath, type UtilityPage } from '../lib/navigation';
 import type { Socket } from 'socket.io-client';
 import { Bell, CircleHelp, LogIn, LogOut, Menu, Settings, X, Plus, Compass } from 'lucide-react';
 import { api, ApiError, setDemoMode } from '../lib/api';
@@ -27,9 +29,10 @@ import VoicePanel from './VoicePanel';
 import CallOverlay, { useCalls } from './CallOverlay';
 import ModerationPanel from './ModerationPanel';
 import ForumView from './ForumView';
+import WorkspacePopover from './WorkspacePopover';
 import styles from './Workspace.module.css';
 
-type Mode = 'loading' | 'welcome' | 'account' | 'auth';
+type Mode = 'loading' | 'welcome' | 'account';
 type EditDialog = { message: Message; content: string; deleting?: boolean };
 type MessageResult = { message: Message };
 
@@ -57,9 +60,44 @@ function sound() {
   } catch { /* Browser may require a gesture before playing audio. */ }
 }
 
+// Next integrates native history with usePathname, preserving the workspace shell.
+function visit(path: string, replace = false) {
+  if (typeof window === 'undefined') return;
+  const current = window.location.pathname + window.location.search + window.location.hash;
+  if (current === path) return;
+  if (replace) window.history.replaceState(null, '', path);
+  else window.history.pushState(null, '', path);
+  window.dispatchEvent(new Event('cordspace:navigate'));
+}
+function safeReturnPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  return safeNavigationReturn(new URLSearchParams(window.location.search).get('returnTo'));
+}
+function channelPath(channel: Channel, messageId?: string) {
+  return channel.guildId ? guildPath(channel.guildId, channel._id, messageId) : dmPath(channel._id, messageId);
+}
+
 export default function Workspace() {
+  const nextPathname = usePathname();
+  const [pathname, setPathname] = useState<string | null>(null);
+  useEffect(() => {
+    const sync = () => setPathname(window.location.pathname);
+    sync();
+    window.addEventListener('popstate', sync);
+    window.addEventListener('cordspace:navigate', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('cordspace:navigate', sync);
+    };
+  }, []);
+  // Read the browser location when Next finishes a navigation as well. A
+  // prerendered shell can initially have a different pathname during hydration.
+  useEffect(() => { setPathname(window.location.pathname); }, [nextPathname]);
+  const appliedPath = useRef('');
+  const [focusedMessageId, setFocusedMessageId] = useState<string | null>(null);
+  const [hasNewer, setHasNewer] = useState(false);
+  const [popover, setPopover] = useState<'pins'|'notifications'|null>(null);
   const [mode, setMode] = useState<Mode>('loading');
-  const [authMode, setAuthMode] = useState<'login'|'register'>('login');
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [guildId, setGuildId] = useState<string | null>(null);
   const [channelId, setChannelId] = useState<string | null>(null);
@@ -67,6 +105,8 @@ export default function Workspace() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [messageReload, setMessageReload] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const hasNewerRef = useRef(false);
+  hasNewerRef.current = hasNewer;
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [messageError, setMessageError] = useState('');
   const [reply, setReply] = useState<Message | null>(null);
@@ -92,6 +132,7 @@ export default function Workspace() {
   const [previewDeafened, setPreviewDeafened] = useState(false);
   const [editChannelId, setEditChannelId] = useState<string | null>(null);
   const activeRef = useRef<string | null>(null);
+  const voiceRef = useRef<string | null>(null);
   const bootRef = useRef<Bootstrap | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -103,15 +144,14 @@ export default function Workspace() {
     socket,
     onConnect: ({ channelId: id, video }) => {
       const selected = [...(bootRef.current?.channels || []), ...(bootRef.current?.dms || [])].find(c => c._id === id);
-      if (selected) {
-        setGuildId(selected.guildId || null); setChannelId(id); setPage('chat');
-        setProfile(otherUser(selected, bootRef.current?.user._id)); setMembers(Boolean(selected.guildId));
-      }
+      if (selected) visit(channelPath(selected));
+      else { visit(dmPath(id)); void refresh().catch(() => {}); }
       setVideoOnJoin(video); setVoiceChannel(id);
     },
     onError: message => { setNotice(message); if (noticeTimer.current) clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(''), 4500); }
   });
   activeRef.current = channelId;
+  voiceRef.current = voiceChannel;
   bootRef.current = boot;
   const guild = boot?.guilds.find(g => g._id === guildId) || null;
   const channel = useMemo(() => [...(boot?.channels || []), ...(boot?.dms || [])].find(c => c._id === channelId) || null, [boot, channelId]);
@@ -142,9 +182,7 @@ export default function Workspace() {
     try {
       const data = await api<Bootstrap>('/bootstrap');
       setBoot(data); applyPreferences(data.user); setMode('account');
-      const first = data.dms[0];
-      setGuildId(null); setChannelId(first?._id || null);
-      setPage(first ? 'chat' : 'friends'); setProfile(otherUser(first || null, data.user._id));
+
     } catch (error) {
       if (requireAccount) throw error;
       setBoot(null); setMode('welcome'); setChannelId(null); setGuildId(null);
@@ -152,6 +190,70 @@ export default function Workspace() {
     }
   }, [toast]);
   useEffect(() => { void initialize(); }, [initialize]);
+  useEffect(() => {
+    const names: Record<string, string> = { friends: 'Friends', shop: 'Shop', quests: 'Quests', nitro: 'Nitro', discover: 'Discover', notifications: 'Notifications' };
+    const route = parseNavigation(window.location.pathname);
+    document.title = mode !== 'account' && route.kind === 'auth'
+      ? (route.mode === 'login' ? 'Sign in | Cordspace' : 'Create account | Cordspace')
+      : mode !== 'account' ? 'Cordspace'
+      : [page === 'chat' ? title : names[page] || 'Workspace', guild?.name, 'Cordspace'].filter(Boolean).join(' | ');
+  }, [mode, pathname, page, title, guild?.name]);
+
+  // Resolve every navigation, including initial deep links and browser history,
+  // against the authenticated bootstrap. Never join a voice channel on a URL load.
+  useEffect(() => {
+    if (mode === 'loading' || !pathname) return;
+    const route = parseNavigation(pathname);
+    if (mode !== 'account') {
+      appliedPath.current = '';
+      return;
+    }
+    const data = bootRef.current;
+    if (!data) return;
+    const key = pathname;
+    if (appliedPath.current === key) return;
+    appliedPath.current = key;
+    setSearch(''); setPopover(null); setMobileNav(false); setFullProfile(false);
+    setDialog(null); setEdit(null); setSocialConfirm(null); setFocusedMessageId(null);
+    setSettings(false); setModeration(false); setAddServer(false); setAccountMenu(false);
+    if (route.kind === 'root' || route.kind === 'auth') {
+      visit(route.kind === 'auth' ? safeReturnPath() || homePath() : homePath(), true);
+      return;
+    }
+    if (route.kind === 'home') {
+      setGuildId(null); setChannelId(null); setPage('friends'); setProfile(null); setMembers(false); return;
+    }
+    if (route.kind === 'utility') {
+      setGuildId(null); setChannelId(null); setPage(route.page); setProfile(null); setMembers(false); return;
+    }
+    if (route.kind === 'dm') {
+      const selected = data.dms.find(c => c._id === route.channelId);
+      if (!selected) {
+        appliedPath.current = ''; setGuildId(null); setChannelId(null); setPage('unavailable'); setProfile(null); setMembers(false); return;
+      }
+      setGuildId(null); setChannelId(selected._id); setPage('chat');
+      setFocusedMessageId(route.messageId || null);
+      setProfile(selected.type === 'dm' ? otherUser(selected, data.user._id) : null); setMembers(false); return;
+    }
+    if (route.kind === 'guild') {
+      const selectedGuild = data.guilds.find(g => g._id === route.guildId);
+      if (!selectedGuild) {
+        appliedPath.current = ''; setGuildId(null); setChannelId(null); setPage('unavailable'); setProfile(null); setMembers(false); return;
+      }
+      const selected = route.channelId
+        ? data.channels.find(c => c._id === route.channelId && c.guildId === selectedGuild._id && c.type !== 'category')
+        : data.channels.find(c => c.guildId === selectedGuild._id && c.type === 'text') ||
+          data.channels.find(c => c.guildId === selectedGuild._id && (c.type === 'announcement' || c.type === 'forum' || c.type === 'voice'));
+      if (!selected && route.channelId) {
+        appliedPath.current = ''; setGuildId(selectedGuild._id); setChannelId(null); setPage('unavailable'); setProfile(null); setMembers(false); return;
+      }
+      if (selected && !route.channelId) { visit(guildPath(selectedGuild._id, selected._id), true); return; }
+      setGuildId(selectedGuild._id); setChannelId(selected?._id || null); setPage('chat');
+      setFocusedMessageId(route.messageId || null); setProfile(null); setMembers(true); return;
+    }
+    setGuildId(null); setChannelId(null); setPage('not-found'); setProfile(null); setMembers(false);
+  }, [pathname, mode, boot]);
+
   useEffect(() => {
     if (mode !== 'account') { setSocket(null); setConnection(false); return; }
     const s = createSocket();
@@ -164,6 +266,7 @@ export default function Workspace() {
       if (m.channelId !== activeRef.current) return;
       setMessages(current => {
         const i = current.findIndex(x => x._id === m._id);
+        if (i < 0 && hasNewerRef.current) return current;
         return i < 0 ? [...current, m] : current.map(x => x._id === m._id ? m : x);
       });
     };
@@ -187,7 +290,7 @@ export default function Workspace() {
         }
       }
     });
-    s.on('message:update', update);
+    s.on('message:update', (m: Message) => setMessages(current => current.map(old => old._id === m._id ? m : old)));
     s.on('message:delete', ({ messageId, channelId: id }: {messageId: string; channelId: string}) => {
       if (id === activeRef.current) setMessages(current => current.filter(m => m._id !== messageId));
     });
@@ -213,7 +316,12 @@ export default function Workspace() {
       }));
       setProfile(current => current?._id === userId ? { ...current, status } : current);
     });
-    s.on('access:revoked', () => { toast('Channel access changed.'); setChannelId(null); setVoiceChannel(null); void refresh().catch(() => {}); });
+    s.on('access:revoked', ({ channelId: revoked }: {channelId: string}) => {
+      toast('Channel access changed.');
+      if (voiceRef.current === revoked) setVoiceChannel(null);
+      if (activeRef.current === revoked) visit(homePath(), true);
+      void refresh().catch(() => {});
+    });
     return () => { s.disconnect(); if (typingTimer.current) clearTimeout(typingTimer.current); };
   }, [mode, refresh, toast]);
   useEffect(() => {
@@ -242,42 +350,48 @@ export default function Workspace() {
   }, [socket, channelId, page]);
   useEffect(() => {
     const generation = ++messageGeneration.current;
-    setMessages([]); setHasMore(false); setReply(null); setTyping([]); setMessageError('');
+    setMessages([]); setHasMore(false); setHasNewer(false); setReply(null); setTyping([]); setMessageError('');
     if (!channelId || channel?.type === 'forum' || mode !== 'account' || page !== 'chat') { setLoadingMessages(false); return; }
     setLoadingMessages(true);
-    api<{messages: Message[]; hasMore: boolean}>('/channels/' + channelId + '/messages')
+    const query = focusedMessageId ? '?around=' + encodeURIComponent(focusedMessageId) : '';
+    api<{messages: Message[]; hasMore: boolean; hasNewer?: boolean}>('/channels/' + channelId + '/messages' + query)
       .then(result => {
         if (generation !== messageGeneration.current) return;
-        setMessages(result.messages || []); setHasMore(result.hasMore);
-        void api('/channels/' + channelId + '/read', { method: 'POST' }).catch(() => {});
+        setMessages(result.messages || []); setHasMore(result.hasMore); setHasNewer(!!result.hasNewer);
+        if (!result.hasNewer) void api('/channels/' + channelId + '/read', { method: 'POST' }).catch(() => {});
       })
       .catch(error => { if (generation === messageGeneration.current) setMessageError(error.message || 'Unable to load messages'); })
       .finally(() => { if (generation === messageGeneration.current) setLoadingMessages(false); });
     return () => { messageGeneration.current++; };
-  }, [channelId, mode, page, messageReload]);
+  }, [channelId, mode, page, messageReload, focusedMessageId]);
 
-  function selectChannel(id: string) {
-    const selected = [...(boot?.channels || []), ...(boot?.dms || [])].find(c => c._id === id);
-    if (!selected) return;
-    setGuildId(selected.guildId || null); setChannelId(id); setPage('chat');
-    setProfile(selected.type === 'dm' ? otherUser(selected, boot?.user._id) : null);
-    setSearch(''); setMembers(Boolean(selected.guildId)); setMobileNav(false);
+  function selectChannel(id: string, messageId?: string) {
+    setPopover(null); setSearch(''); setMobileNav(false);
+    const data = bootRef.current;
+    const selected = [...(data?.channels || []), ...(data?.dms || [])].find(c => c._id === id);
+    if (selected && selected.type !== 'category') { visit(channelPath(selected, messageId)); return; }
+    // An inbox notification may refer to a newly created DM that has not
+    // reached this tab's bootstrap yet.
+    void api<Bootstrap>('/bootstrap').then(next => {
+      setBoot(next);
+      const target = [...next.channels, ...next.dms].find(c => c._id === id && c.type !== 'category');
+      if (target) visit(channelPath(target, messageId));
+      else toast('This conversation is unavailable.');
+    }).catch(() => toast('Unable to open this conversation.'));
   }
   function selectGuild(id: string | null) {
-    setGuildId(id); setSearch(''); setMobileNav(false);
-    if (!id) {
-      const dm = boot?.dms.find(c => c._id === channelId) || boot?.dms[0];
-      setChannelId(dm?._id || null); setPage(dm ? 'chat' : 'friends');
-      setProfile(otherUser(dm || null, boot?.user._id)); setMembers(false);
-    } else {
-      const first = boot?.channels.find(c => c.guildId === id && c.type === 'text') ||
-        boot?.channels.find(c => c.guildId === id && (c.type === 'announcement' || c.type === 'forum'));
-      setChannelId(first?._id || null); setPage('chat'); setProfile(null); setMembers(true);
-    }
+    setMobileNav(false); setSearch(''); setPopover(null);
+    if (!id) { visit(homePath()); return; }
+    const first = bootRef.current?.channels.find(c => c.guildId === id && c.type === 'text') ||
+      bootRef.current?.channels.find(c => c.guildId === id && ['announcement', 'forum', 'voice'].includes(c.type));
+    visit(guildPath(id, first?._id));
   }
   function navigate(next: string) {
-    setPage(next); setSearch(''); setProfile(null); setMembers(false); setMobileNav(false);
-    if (next === 'friends') setGuildId(null);
+    setSearch(''); setMobileNav(false);
+    if (next === 'pins' || next === 'notifications') { setPopover(next); return; }
+    setPopover(null);
+    if (next === 'friends') { visit(homePath()); return; }
+    if (['shop', 'quests', 'nitro', 'discover'].includes(next)) visit(utilityPath(next as UtilityPage));
   }
   function openDialog(action: string) {
     if (action === 'moderation') { setModeration(true); return; }
@@ -286,28 +400,22 @@ export default function Workspace() {
     setDialog(action);
   }
   async function dialogDone(result?: { guildId?: string; channelId?: string }) {
-    await refresh();
-    setDialog(null);
     const data = await api<Bootstrap>('/bootstrap');
-    const nextGuild = result?.guildId;
+    setBoot(data); applyPreferences(data.user); setDialog(null);
     if (result?.channelId) {
       const next = [...data.channels, ...data.dms].find(c => c._id === result.channelId);
-      const display = next?.type === 'category'
-        ? data.channels.find(c => c.guildId === next.guildId && c.type === 'text') ||
-          data.channels.find(c => c.guildId === next.guildId && (c.type === 'announcement' || c.type === 'forum'))
-        : next;
-      setGuildId(next?.guildId || null); setChannelId(display?._id || null); setPage('chat');
-      setProfile(display?.type === 'dm' ? otherUser(display, data.user._id) : null);
-      setMembers(Boolean(next?.guildId));
-    } else if (nextGuild) {
-      setGuildId(nextGuild); setChannelId(data.channels.find(c => c.guildId === nextGuild && c.type === 'text')?._id || null);
-      setPage('chat'); setProfile(null); setMembers(true);
-    } else if (guildId && !data.guilds.some(g => g._id === guildId)) {
-      setGuildId(null); setChannelId(data.dms[0]?._id || null); setPage(data.dms[0] ? 'chat' : 'friends');
-      setProfile(otherUser(data.dms[0] || null, data.user._id)); setMembers(false);
-    }
+      if (next?.type === 'category' && next.guildId) {
+        const first = data.channels.find(c => c.guildId === next.guildId && c.type === 'text');
+        visit(guildPath(next.guildId, first?._id));
+      } else if (next) visit(channelPath(next));
+    } else if (result?.guildId) {
+      const first = data.channels.find(c => c.guildId === result.guildId && c.type === 'text') ||
+        data.channels.find(c => c.guildId === result.guildId && c.type !== 'category');
+      visit(guildPath(result.guildId, first?._id));
+    } else if (guildId && !data.guilds.some(g => g._id === guildId)) visit(homePath());
   }
   function replaceMessage(m: Message) {
+    if (m.channelId !== activeRef.current) return;
     setMessages(current => current.some(x => x._id === m._id) ? current.map(x => x._id === m._id ? m : x) : [...current, m]);
   }
   async function send(content: string, attachments: Attachment[], replyTo?: string) {
@@ -315,7 +423,10 @@ export default function Workspace() {
     const result = await api<MessageResult>('/channels/' + channelId + '/messages', {
       method: 'POST', body: JSON.stringify({ content, attachments, replyTo })
     });
-    replaceMessage(result.message); setReply(null);
+    if (activeRef.current !== channelId) return;
+    if (hasNewerRef.current && channel) visit(channelPath(channel), true);
+    else replaceMessage(result.message);
+    setReply(null);
   }
   async function react(m: Message, emoji: string) {
     try { const r = await api<MessageResult>('/messages/' + m._id + '/reactions', { method: 'POST', body: JSON.stringify({ emoji }) }); replaceMessage(r.message); }
@@ -340,25 +451,23 @@ export default function Workspace() {
   }
   async function loadMore() {
     if (!channelId || !messages.length || loadingMessages) return;
-    const id = channelId; setLoadingMessages(true);
+    const id = channelId, generation = messageGeneration.current; setLoadingMessages(true);
     try {
       const result = await api<{messages: Message[]; hasMore: boolean}>('/channels/' + id + '/messages?before=' + messages[0]._id);
-      if (activeRef.current === id) { setMessages(current => [...result.messages, ...current]); setHasMore(result.hasMore); }
+      if (activeRef.current === id && generation === messageGeneration.current) {
+        setMessages(current => [...result.messages.filter(m => !current.some(x => x._id === m._id)), ...current]); setHasMore(result.hasMore);
+      }
     } catch (e) { toast(e instanceof Error ? e.message : 'Unable to load messages'); }
-    finally { setLoadingMessages(false); }
+    finally { if (generation === messageGeneration.current) setLoadingMessages(false); }
   }
   async function startDM(user: User) {
-    if (getFriendshipStatus(bootRef.current, user._id) === 'self' || getFriendshipStatus(bootRef.current, user._id) === 'blocked') {
-      toast('This conversation is unavailable.'); return;
-    }
+    const status = getFriendshipStatus(bootRef.current, user._id);
+    if (status === 'self' || status === 'blocked') { toast('This conversation is unavailable.'); return; }
     const existing = bootRef.current?.dms.find(c => c.type === 'dm' && c.recipientIds?.includes(user._id));
-    if (existing) {
-      setGuildId(null); setChannelId(existing._id); setPage('chat'); setProfile(user);
-      setMembers(false); setFullProfile(false); setMobileNav(false); return;
-    }
+    if (existing) { visit(dmPath(existing._id)); return; }
     const result = await api<{channel: Channel}>('/social/dms', { method: 'POST', body: JSON.stringify({ userIds: [user._id] }) });
     const data = await api<Bootstrap>('/bootstrap'); setBoot(data);
-    setGuildId(null); setChannelId(result.channel._id); setPage('chat'); setProfile(user); setMembers(false); setFullProfile(false); setMobileNav(false);
+    visit(dmPath(result.channel._id));
   }
   async function socialAction(user: User, action: string, confirmed = false) {
     if (socialBusy.current) return;
@@ -441,31 +550,60 @@ export default function Workspace() {
     setBoot(null); setChannelId(null); setGuildId(null); setProfile(null); setSettings(false);
     setDialog(null); setModeration(false); setSocialConfirm(null); setMessages([]);
     document.documentElement.dataset.theme = 'dark';
-    setMode('welcome');
+    setMode('welcome'); visit('/', true);
   }
-  function openAuth(initial: 'login'|'register') {
-    setAuthMode(initial); setDemoMode(false); setMode('auth');
+  function openAuth(initial: 'login'|'register', switching = false) {
+    const route = parseNavigation(window.location.pathname);
+    const returnTo = switching ? safeReturnPath() :
+      ['home', 'dm', 'guild', 'utility'].includes(route.kind) ? window.location.pathname : null;
+    const query = returnTo ? '?' + new URLSearchParams({ returnTo }).toString() : '';
+    visit(authPath(initial) + query);
   }
+  function closeAuth() { visit(safeReturnPath() || '/', true); }
   async function authenticated() { await initialize(true); }
-  function onSelectSearch(id: string, messageId?: string) {
-    selectChannel(id);
-    if (messageId) setTimeout(() => document.getElementById('message-' + messageId)?.scrollIntoView({ block: 'center' }), 500);
+  function onSelectSearch(id: string, messageId?: string) { selectChannel(id, messageId); }
+  async function copyMessageLink(message: Message) {
+    const selected = bootRef.current && [...bootRef.current.channels, ...bootRef.current.dms].find(c => c._id === message.channelId);
+    if (!selected) { toast('Conversation unavailable.'); return; }
+    const url = window.location.origin + messagePath(selected.guildId, selected._id, message._id);
+    try { await navigator.clipboard.writeText(url); toast('Message link copied'); }
+    catch { toast('Clipboard access is unavailable.'); }
+  }
+  async function loadNewer() {
+    if (!channelId || !messages.length || loadingMessages || !hasNewer) return;
+    const id = channelId, generation = messageGeneration.current;
+    setLoadingMessages(true);
+    try {
+      const result = await api<{ messages: Message[]; hasNewer: boolean }>('/channels/' + id + '/messages?after=' + messages[messages.length - 1]._id);
+      if (activeRef.current === id && generation === messageGeneration.current) {
+        setMessages(current => [...current, ...result.messages.filter(m => !current.some(x => x._id === m._id))]);
+        setHasNewer(result.hasNewer);
+      }
+    } catch (e) { toast(e instanceof Error ? e.message : 'Unable to load newer messages'); }
+    finally { setLoadingMessages(false); }
   }
 
   if (mode === 'loading') return <div className={styles.loading}><HomeMark/><span>Loading workspace…</span></div>;
-  if (mode === 'welcome') return <><WelcomeScreen onSignIn={() => openAuth('login')} onRegister={() => openAuth('register')}/>
-    {notice && <div className={styles.toast} role="status">{notice}<button aria-label="Dismiss" onClick={() => setNotice('')}><X size={16}/></button></div>}</>;
-  if (mode === 'auth') return <AuthScreen initialMode={authMode} onBack={() => setMode('welcome')} onAuthenticated={authenticated}/>;
+  if (mode === 'welcome') {
+    // Auth is a route-derived view, so a direct load and browser history cannot
+    // get stranded on the welcome screen while an effect changes modes.
+    const route = parseNavigation(typeof window === 'undefined' ? pathname || '/' : window.location.pathname);
+    if (route.kind === 'auth') return <AuthScreen key={route.mode} initialMode={route.mode}
+      onSwitchMode={next => openAuth(next, true)} onBack={closeAuth} onAuthenticated={authenticated}/>;
+    return <><WelcomeScreen onSignIn={() => openAuth('login')} onRegister={() => openAuth('register')}/>
+      {notice && <div className={styles.toast} role="status">{notice}<button aria-label="Dismiss" onClick={() => setNotice('')}><X size={16}/></button></div>}</>;
+  }
   if (!boot) return null;
   const muted = voiceChannel ? voice.muted : previewMuted;
   const deafened = voiceChannel ? voice.deafened : previewDeafened;
   const showChat = page === 'chat';
+  const pageLabel: Record<string, string> = { shop: 'Shop', quests: 'Quests', nitro: 'Nitro', discover: 'Discover', notifications: 'Notifications' };
   return <div className={styles.app}>
     <div className={styles.titlebar}>
       <button className={styles.mobileButton} aria-label="Toggle navigation" onClick={() => setMobileNav(v => !v)}><Menu size={18}/></button>
-      <div className={styles.title}><HomeMark/> <span>{guild?.name || 'Direct Messages'}</span></div>
+      <div className={styles.title}><HomeMark/> <span>{guild?.name || pageLabel[page] || 'Direct Messages'}</span></div>
       <div className={styles.titleActions}>
-        <button title="Notifications" aria-label="Notifications" onClick={() => navigate('notifications')}><Bell size={16}/></button>
+        <button title="Notifications" aria-label="Notifications" onClick={() => setPopover('notifications')}><Bell size={16}/></button>
         <button title="Workspace menu" aria-label="Workspace menu" onClick={() => setAccountMenu(v => !v)}><CircleHelp size={17}/></button>
         {accountMenu && <div className={styles.accountMenu}>
           <strong>{label(boot.user)}</strong>
@@ -475,12 +613,12 @@ export default function Workspace() {
       </div>
     </div>
     <div className={styles.workspace}>
-      <ServerRail guilds={boot.guilds} activeGuildId={guildId} onSelect={selectGuild} onAdd={() => setAddServer(true)} onDiscover={() => { setGuildId(null); navigate('discover'); }}/>
+      <ServerRail guilds={boot.guilds} activeGuildId={guildId} onSelect={selectGuild} onAdd={() => setAddServer(true)} onDiscover={() => navigate('discover')}/>
       <div className={styles.navWrap + (mobileNav ? ' ' + styles.navOpen : '')}>
         {guild
           ? <ChannelSidebar guild={guild} channels={boot.channels} user={boot.user} activeId={channelId} onSelect={selectChannel}
               onVoice={id => call(id)} onSettings={() => setSettings(true)} onManage={openDialog} muted={muted} deafened={deafened} onVoiceToggle={voiceToggle}/>
-          : <ConversationSidebar user={boot.user} dms={boot.dms} activeId={showChat ? channelId : null} onSelect={selectChannel}
+          : <ConversationSidebar user={boot.user} dms={boot.dms} activePage={page} activeId={showChat ? channelId : null} onSelect={selectChannel}
               onNavigate={navigate} onNewDM={() => openDialog('new-dm')} onSettings={() => setSettings(true)} onVoiceToggle={voiceToggle} muted={muted} deafened={deafened}/>}
       </div>
       <section className={styles.stage}>
@@ -488,12 +626,15 @@ export default function Workspace() {
       <div className={styles.stageBody}>
       <main className={styles.main}>
         {showChat && channel ? <>
-          {channel.type === 'forum' ? <ForumView key={channel._id} channel={channel} currentUser={boot.user} socket={socket}/> : <div className={styles.chatBody}>
+          {channel.type === 'forum' ? <ForumView key={channel._id} channel={channel} currentUser={boot.user} socket={socket}
+              focusedMessageId={focusedMessageId} onNavigateMessage={id => visit(channelPath(channel, id || undefined))}/> : <div className={styles.chatBody}>
             {loadingMessages && !messages.length ? <div className={styles.empty}>Loading messages…</div>
-              : messageError ? <div className={styles.empty} role="alert">{messageError}</div>
+              : messageError ? <div className={styles.empty} role="alert">{messageError}
+                {focusedMessageId && channel && <button onClick={() => visit(channelPath(channel), true)}>Return to latest messages</button>}</div>
               : <MessageList key={channel._id} messages={messages} currentUser={boot.user} onUser={u => { setProfile(u); setMembers(false); setSearch(''); }} onReply={setReply}
                   onEdit={m => setEdit({ message: m, content: m.content })} onDelete={m => setEdit({ message: m, content: m.content, deleting: true })}
-                  onReact={(m, e) => void react(m, e)} onPin={m => void pin(m)} onLoadMore={() => void loadMore()} hasMore={hasMore}/>}
+                  onReact={(m, e) => void react(m, e)} onPin={m => void pin(m)} onLoadMore={() => void loadMore()} hasMore={hasMore}
+                  focusedMessageId={focusedMessageId} hasNewer={hasNewer} onLoadNewer={() => void loadNewer()} onCopyLink={m => void copyMessageLink(m)}/>}
             {typing.length > 0 && <div className={styles.typing}>{typing.map(id => label(allUsers.find(u => u._id === id))).join(', ')} is typing…</div>}
             {channel.type === 'dm' && getFriendshipStatus(boot, recipient?._id) === 'blocked' && recipient
               ? <div className={styles.blockedNotice}>You blocked this user. <button onClick={() => void socialAction(recipient, 'unblock')}>Unblock</button></div>
@@ -502,8 +643,13 @@ export default function Workspace() {
           </div>}
         </> : page === 'friends' ? <FriendsView friends={boot.friends} incoming={boot.incoming} outgoing={boot.outgoing} blocked={boot.blocked}
               onRefresh={refresh} onDM={async u => { try { await startDM(u); } catch (e) { toast(e instanceof Error ? e.message : 'Unable to open DM'); } }}/>
+          : page === 'unavailable' || page === 'not-found' ? <div className={styles.routeError} role="status">
+              <h2>{page === 'not-found' ? 'Page not found' : 'Conversation unavailable'}</h2>
+              <p>{page === 'not-found' ? 'This address does not match a Cordspace page.' : 'This conversation may have been removed, or you may not have access.'}</p>
+              <button onClick={() => visit(homePath())}>Go to Direct Messages</button>
+            </div>
           : page !== 'chat' ? <UtilityViews key={page + (page === 'pins' ? channelId : '')} page={page} channel={channel}
-              onClose={() => selectGuild(guildId)} onSelectChannel={selectChannel} onRefresh={refresh}/>
+              onClose={() => visit(homePath())} onSelectChannel={selectChannel} onRefresh={refresh}/>
           : <div className={styles.empty}>Select a channel to start chatting.</div>}
         {voiceChannel && <div className={styles.voiceDock}><VoicePanel voice={voice} currentUser={boot.user} users={allUsers} channelName={voiceName}
           onLeave={() => { voice.leave(); setVoiceChannel(null); }}/></div>}
@@ -515,6 +661,8 @@ export default function Workspace() {
       </section>
     </div>
     <CallOverlay calls={calls} users={allUsers}/>
+    {popover && <WorkspacePopover key={popover + (channelId || '')} kind={popover} channel={channel}
+      onClose={() => setPopover(null)} onSelect={selectChannel} onRefresh={refresh}/>}
     {moderation && guild && <ModerationPanel guild={guild} onClose={() => setModeration(false)} onRefresh={refresh}/>}
     {settings && <SettingsModal user={boot.user} onClose={() => setSettings(false)}
       accountLabel="Sign out"
@@ -530,7 +678,7 @@ export default function Workspace() {
           const I = Icon as typeof Plus;
           return <button className={styles.choice} key={String(action)} onClick={() => { setAddServer(false); openDialog(String(action)); }}><I size={20}/>{String(text)}</button>;
         })}
-        <button className={styles.choice} onClick={() => { setAddServer(false); setGuildId(null); navigate('discover'); }}><Compass size={20}/> Discover communities</button>
+        <button className={styles.choice} onClick={() => { setAddServer(false); navigate('discover'); }}><Compass size={20}/> Discover communities</button>
       </div>
     </div>}
     {socialConfirm && <div className={styles.overlay} onMouseDown={e => { if (e.target === e.currentTarget) setSocialConfirm(null); }}>

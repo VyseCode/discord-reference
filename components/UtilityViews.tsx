@@ -11,7 +11,7 @@ type Props = {
   page: string;
   channel: Channel | null;
   onClose: () => void;
-  onSelectChannel: (id: string) => void;
+  onSelectChannel: (id: string, messageId?: string) => void;
   onRefresh: () => Promise<void>;
 };
 
@@ -136,7 +136,7 @@ export default function UtilityViews({ page, channel, onClose, onSelectChannel, 
           <article className={styles.item} key={m._id}>
             <div className={styles.itemHead}><strong>{m.author?.displayName || m.author?.username || 'Member'}</strong><time>{new Date(m.createdAt).toLocaleString()}</time></div>
             <p className={styles.message}>{m.content || 'Attachment'}</p>
-            <button className={styles.subtle} onClick={() => channel && onSelectChannel(channel._id)}>Open conversation <ArrowRight size={14}/></button>
+            <button className={styles.subtle} onClick={() => channel && onSelectChannel(channel._id, m._id)}>Open conversation <ArrowRight size={14}/></button>
           </article>
         )}</div> : <div className={styles.empty}><Pin size={30}/><h3>No pinned messages</h3><p>Pin a message to keep it handy here.</p></div>)}
         {key === 'notifications' && <>
@@ -174,7 +174,7 @@ export default function UtilityViews({ page, channel, onClose, onSelectChannel, 
               <div className={styles.actions}>
                 <button onClick={() => void perform(async () => {
                   if (!n.read) await api('/notifications/' + n._id, { method: 'PATCH' });
-                  onSelectChannel(n.channelId);
+                  onSelectChannel(n.channelId, n.messageId);
                 })}>Open channel <ArrowRight size={14}/></button>
                 <button disabled={busy} aria-label="Dismiss notification" onClick={() => void perform(async () => {
                   await api('/notifications/' + n._id, { method: 'DELETE' }); await load();
