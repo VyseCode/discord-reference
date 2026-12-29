@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import type { Channel, User } from '../lib/types';
 import { dmPath, homePath, utilityPath } from '../lib/navigation';
@@ -12,6 +12,7 @@ type Props = {
   onSelect: (id: string) => void; onNavigate: (page: string) => void;
   onNewDM: () => void; onSettings: () => void;
   onVoiceToggle: (kind: string) => void; muted: boolean; deafened: boolean;
+  voiceDock?: ReactNode;
 };
 
 const paths: Record<string, React.ReactNode> = {
@@ -28,7 +29,7 @@ const paths: Record<string, React.ReactNode> = {
 function Icon({ name, slash = false }: {name: string; slash?: boolean}) {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}{slash && <path d="M2 2l20 20" strokeWidth="2.5"/>}</svg>;
 }
-export default function ConversationSidebar({user,dms,activeId,activePage,onSelect,onNavigate,onNewDM,onSettings,onVoiceToggle,muted,deafened}: Props) {
+export default function ConversationSidebar({user,dms,activeId,activePage,onSelect,onNavigate,onNewDM,onSettings,onVoiceToggle,muted,deafened,voiceDock}: Props) {
   const [expanded, setExpanded] = useState(true);
   const nav = [['friends','Friends'],['nitro','Nitro'],['shop','Shop'],['quests','Quests']] as const;
   return <aside className={styles.sidebar}>
@@ -57,6 +58,7 @@ export default function ConversationSidebar({user,dms,activeId,activePage,onSele
         </Link>;
       })}</div>}
     </div>
+    {voiceDock}
     <div className={styles.userPanel}>
       <button className={styles.identity} title="Edit profile" onClick={onSettings}><Avatar user={user} size={32} status/><span className={styles.userText}><strong>{user.displayName || user.username}</strong><small>{user.customStatus || user.status || 'online'}</small></span></button>
       <div className={styles.controls}>

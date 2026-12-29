@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronRight, Hash, Headphones, LogOut, Megaphone, MessagesSquare, Mic, MicOff, MoreHorizontal, Plus, Settings, Shield, UserPlus, Volume2, X } from 'lucide-react';
 import type { Channel, Guild, User } from '../lib/types';
@@ -21,13 +21,16 @@ type Props = {
   muted: boolean;
   deafened: boolean;
   onVoiceToggle: (kind: string) => void;
+  voiceRoster?: Record<string, User[]>;
+  voiceChannelId?: string | null;
+  voiceDock?: ReactNode;
 };
 
 function initials(name: string) {
   return name.split(/[\s_-]+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join('') || '?';
 }
 
-export default function ChannelSidebar({ guild, channels, user, activeId, onSelect, onVoice, onSettings, onManage, muted, deafened, onVoiceToggle }: Props) {
+export default function ChannelSidebar({ guild, channels, user, activeId, onSelect, onVoice, onSettings, onManage, muted, deafened, onVoiceToggle, voiceRoster, voiceChannelId, voiceDock }: Props) {
   const [menu, setMenu] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const menuRef = useRef<HTMLDivElement>(null);
@@ -60,10 +63,13 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
 
   function renderChannel(channel: SidebarChannel) {
     const selected = activeId === channel._id;
+    const connected = channel.type === 'voice' && voiceChannelId === channel._id;
+    const participants = channel.type === 'voice' ? voiceRoster?.[channel._id] || [] : [];
     const icon = channel.type === 'voice' ? <Volume2 size={20} />
       : channel.type === 'announcement' ? <Megaphone size={20} />
       : channel.type === 'forum' ? <MessagesSquare size={20} /> : <Hash size={21} />;
-    return <div key={channel._id} className={`${styles.channelRow} ${selected ? styles.selected : ''}`}>
+    return <Fragment key={channel._id}>
+      <div className={`${styles.channelRow} ${selected ? styles.selected : ''} ${connected ? styles.voiceConnected : ''}`}>
       <Link className={styles.channelButton} href={guildPath(guild._id, channel._id)} prefetch={false}
         onNavigate={event => {
           event.preventDefault();
@@ -73,7 +79,18 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
         {icon}<span>{channel.name}</span>
       </Link>
       <button className={styles.channelMore} onClick={() => manage(`edit-channel:${channel._id}`)} title="Edit channel" aria-label={`Edit ${channel.name}`}><MoreHorizontal size={16} /></button>
-    </div>;
+      </div>
+      {participants.length > 0 && <div className={styles.voiceMembers} aria-label={`Participants in ${channel.name}`}>
+        {Array.from(new Map(participants.map(member => [member._id, member])).values()).map(member =>
+          <div key={member._id} className={styles.voiceMember} title={member.displayName || member.username}>
+            {member.avatar
+              ? <img className={styles.voiceAvatar} src={member.avatar} alt="" />
+              : <span className={styles.voiceInitials} aria-hidden="true">{initials(member.displayName || member.username)}</span>}
+            <span>{member.displayName || member.username}</span>
+          </div>
+        )}
+      </div>}
+    </Fragment>;
   }
 
   function renderCategory(category: SidebarChannel) {
@@ -116,6 +133,7 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
         {topLevel.length ? topLevel.map(channel => channel.type === 'category' ? renderCategory(channel) : renderChannel(channel))
           : <button className={styles.emptyCreate} onClick={() => manage('create-channel:text')}><Plus size={16} /> Create a channel</button>}
       </div>
+      {voiceDock}
       <div className={styles.userPanel}>
         <button className={styles.userInfo} onClick={onSettings} title="User settings">
           <span className={styles.avatar}>

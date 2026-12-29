@@ -10,11 +10,13 @@ import { Server, type Socket } from "socket.io";
 import mongoose, { Schema, type Model } from "mongoose";
 import { connectDB } from "./db";
 import { verifyTokenPayload, publicUser } from "./auth";
-import { requireChannelAccess, loadChannelAccessSnapshot } from "./routes/guilds";
+import { requireChannelAccess, loadChannelAccessSnapshot, canAccessChannel } from "./routes/guilds";
 import { isGuildTimedOut } from "./routes/moderation";
 import { viewersBlockingAuthor } from "./blocked-users";
 import { listLiveKitUsers, listLiveKitParticipants, revokeLiveKitUser } from "./livekit-admin";
-import { Channel, Guild, Relationship, User } from "../models";
+import { Channel, Guild, Role, Relationship, User } from "../models";
+import type { User as ClientUser } from "../lib/types";
+import type { VoiceRoster, VoiceRosterMember } from "../lib/voice-roster";
 
 // A unique active ring per DM channel makes accept/cancel atomic across replicas.
 const ringSchema = new Schema({
@@ -29,14 +31,16 @@ const CallRing = (mongoose.models.RealtimeCallRing as Model<Record<string, any>>
   mongoose.model<Record<string, any>>("RealtimeCallRing", ringSchema);
 
 type VoiceFlags = { muted: boolean; deafened: boolean; video: boolean; screenSharing: boolean };
-type VoicePeer = VoiceFlags & { socketId: string; userId: string };
-type SocketData = { userId: string; voiceChannelId?: string; voiceGuildId?: string; voiceCanSpeak?: boolean; joinedGuildId?: string; voiceFlags?: VoiceFlags };
+type VoicePeer = VoiceRosterMember;
+type SocketData = { userId: string; voiceUser?: ClientUser; voiceChannelId?: string; voiceGuildId?: string; voiceCanSpeak?: boolean; voiceWatchGuildId?: string; joinedGuildId?: string; voiceFlags?: VoiceFlags };
 type ClientSocket = Socket<any, any, any, SocketData>;
 const idPattern = /^[a-f\d]{24}$/i;
 const validId = (id: unknown): id is string => typeof id === "string" && idPattern.test(id);
 const channelRoom = (id: string) => `channel:${id}`;
 const voiceRoom = (id: string) => `voice:${id}`;
 const userRoom = (id: string) => `user:${id}`;
+const voiceMembersRoom = (id: string) => `voice-members:${id}`;
+const voiceWatchRoom = (id: string) => `voice-watch:${id}`;
 const initialFlags = (): VoiceFlags => ({ muted: false, deafened: false, video: false, screenSharing: false });
 
 async function accessChannel(userId: string, channelId: unknown, voiceOnly = false): Promise<any | null> {
@@ -50,7 +54,30 @@ async function accessChannel(userId: string, channelId: unknown, voiceOnly = fal
 }
 
 function peer(socket: { id: string; data: SocketData }): VoicePeer {
-  return { socketId: socket.id, userId: socket.data.userId, ...(socket.data.voiceFlags || initialFlags()) };
+  return { socketId: socket.id, userId: socket.data.userId, user: socket.data.voiceUser, ...(socket.data.voiceFlags || initialFlags()) };
+}
+
+/** Only public fields needed by voice surfaces are sent over the socket. */
+function voiceProfile(user: any): ClientUser {
+  return {
+    _id: String(user._id), username: user.username,
+    displayName: user.displayName || user.username, avatar: user.avatar || "",
+    status: user.status === "invisible" ? "offline" : user.status || "online",
+  };
+}
+
+/** Fetch ACL data once for a guild, then evaluate each channel per viewer. */
+async function guildVoiceAccess(guildId: string) {
+  const [guild, roles, channels] = await Promise.all([
+    Guild.findById(guildId).select("ownerId memberIds defaultRoleId").lean(),
+    Role.find({ guildId }).select("name permissions memberIds").lean(),
+    Channel.find({ guildId, type: "voice" }).select("guildId type permissionOverwrites").lean(),
+  ]);
+  if (!guild) return null;
+  const g: any = guild;
+  const member = (userId: string) => String(g.ownerId) === userId || (g.memberIds || []).some((id: unknown) => String(id) === userId);
+  const visible = (userId: string) => (channels as any[]).filter(c => canAccessChannel(c, g, roles, userId));
+  return { member, visible };
 }
 
 function equalSecret(actual: string, expected: string) {
@@ -100,6 +127,7 @@ async function main() {
       if (pathname === "/internal/revalidate") {
         if (!validId(body.guildId)) return send(res, 400, { error: "Invalid guild" });
         await revalidateGuild(body.guildId);
+        await refreshGuildVoiceWatches(body.guildId).catch(() => {});
         if (process.env.REDIS_URL) io.serverSideEmit("internal:revalidate", body.guildId);
         try {
           if (body.channelId !== undefined) {
@@ -159,19 +187,88 @@ async function main() {
       const cookie = (socket.handshake.headers.cookie || "").split(";").map(s => s.trim()).find(s => s.startsWith("session="));
       const token = cookie && verifyTokenPayload(cookie.slice(8));
       if (!token) return next(new Error("Unauthorized"));
-      const user: any = await User.findById(token.id).select("passwordChangedAt").lean();
+      const user: any = await User.findById(token.id).select("passwordChangedAt username displayName avatar status").lean();
       if (!user || (user.passwordChangedAt && new Date(user.passwordChangedAt).getTime() > token.issuedAt)) return next(new Error("Unauthorized"));
       socket.data.userId = token.id;
+      socket.data.voiceUser = voiceProfile(user);
       next();
     } catch {
       next(new Error("Unauthorized"));
     }
   });
 
+  // Voice rosters use adapter rooms rather than process-local maps, so the
+  // same snapshot includes participants connected to other realtime replicas.
+  function visibleRoster(access: NonNullable<Awaited<ReturnType<typeof guildVoiceAccess>>>, userId: string): VoiceRoster {
+    const visible = access.visible(userId);
+    const result: VoiceRoster = {};
+    for (const channel of visible) {
+      const channelId = String(channel._id);
+      result[channelId] = [];
+    }
+    // The caller supplies channel-specific members through their socket data.
+    return result;
+  }
+  async function guildRosterSnapshot(guildId: string, userId: string) {
+    const access = await guildVoiceAccess(guildId);
+    if (!access || !access.member(userId)) return null;
+    const sockets = await io.in(voiceMembersRoom(guildId)).fetchSockets();
+    const result = visibleRoster(access, userId);
+    for (const socket of sockets) {
+      const channelId = socket.data.voiceChannelId;
+      if (channelId && Object.prototype.hasOwnProperty.call(result, channelId)) result[channelId].push(peer(socket));
+    }
+    return result;
+  }
+  const rosterTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  function scheduleVoiceRoster(guildId: string, channelId: string) {
+    const key = guildId + ":" + channelId;
+    if (rosterTimers.has(key)) return;
+    const timer = setTimeout(() => {
+      rosterTimers.delete(key);
+      void (async () => {
+        const [watchers, sockets, canView] = await Promise.all([
+          io.in(voiceWatchRoom(guildId)).fetchSockets(),
+          io.in(voiceRoom(channelId)).fetchSockets(),
+          loadChannelAccessSnapshot(channelId),
+        ]);
+        const peers = sockets.filter(s => s.data.voiceGuildId === guildId).map(peer);
+        for (const watcher of watchers) {
+          if (canView(watcher.data.userId)) watcher.emit("voice:roster", { guildId, channelId, peers });
+        }
+      })().catch(() => {});
+    }, 75);
+    timer.unref();
+    rosterTimers.set(key, timer);
+  }
+  // Called at the revalidation ingress. A full reset removes channels that
+  // were deleted or made private without disclosing their IDs to the viewer.
+  async function refreshGuildVoiceWatches(guildId: string) {
+    const watchers = await io.in(voiceWatchRoom(guildId)).fetchSockets();
+    if (!watchers.length) return;
+    const [access, sockets] = await Promise.all([
+      guildVoiceAccess(guildId), io.in(voiceMembersRoom(guildId)).fetchSockets(),
+    ]);
+    for (const watcher of watchers) {
+      if (!access || !access.member(watcher.data.userId)) {
+        await watcher.leave(voiceWatchRoom(guildId));
+        watcher.emit("voice:watch-ended", { guildId });
+        continue;
+      }
+      const channels = visibleRoster(access, watcher.data.userId);
+      for (const socket of sockets) {
+        const channelId = socket.data.voiceChannelId;
+        if (channelId && Object.prototype.hasOwnProperty.call(channels, channelId)) channels[channelId].push(peer(socket));
+      }
+      watcher.emit("voice:roster-reset", { guildId, channels });
+    }
+  }
+
   io.on("connection", (socket: ClientSocket) => {
     const userId = socket.data.userId;
     const joinedChannels = new Set<string>();
     let voiceTransition = Promise.resolve();
+    let watchTransition = Promise.resolve();
     let lastTyping = 0;
     let signalCount = 0;
     let signalWindow = Date.now();
@@ -184,12 +281,17 @@ async function main() {
     };
     const leaveVoice = async () => {
       const old = socket.data.voiceChannelId;
+      const guildId = socket.data.voiceGuildId;
       if (!old) return;
       delete socket.data.voiceChannelId;
       delete socket.data.voiceGuildId;
       delete socket.data.voiceCanSpeak;
       delete socket.data.voiceFlags;
       await socket.leave(voiceRoom(old));
+      if (guildId) {
+        await socket.leave(voiceMembersRoom(guildId));
+        scheduleVoiceRoster(guildId, old);
+      }
       io.to(voiceRoom(old)).emit("voice:peer-left", { socketId: socket.id, userId });
     };
 
@@ -221,6 +323,37 @@ async function main() {
       socket.to(channelRoom(id)).emit("typing:update", { channelId: id, userId });
     });
 
+    socket.on("voice:watch", (input: { guildId?: string }, ack?: (result: unknown) => void) => {
+      watchTransition = watchTransition.then(async () => {
+        if (!validId(input?.guildId)) return ack?.({ ok: false, error: "Forbidden" });
+        const guildId = input.guildId.toLowerCase();
+        const access = await guildVoiceAccess(guildId);
+        if (!access?.member(userId)) return ack?.({ ok: false, error: "Forbidden" });
+        const previous = socket.data.voiceWatchGuildId;
+        if (previous && previous !== guildId) await socket.leave(voiceWatchRoom(previous));
+        if (!socket.connected) return ack?.({ ok: false, error: "Disconnected" });
+        await socket.join(voiceWatchRoom(guildId));
+        socket.data.voiceWatchGuildId = guildId;
+        // Recheck ACL after joining, so a concurrent permission change cannot
+        // leave the watcher subscribed to a stale guild.
+        const channels = await guildRosterSnapshot(guildId, userId);
+        if (!channels) {
+          await socket.leave(voiceWatchRoom(guildId));
+          delete socket.data.voiceWatchGuildId;
+          return ack?.({ ok: false, error: "Forbidden" });
+        }
+        ack?.({ ok: true, channels });
+      }).catch(() => { ack?.({ ok: false, error: "Unable to load voice roster" }); });
+    });
+    socket.on("voice:unwatch", (input: { guildId?: string }) => {
+      watchTransition = watchTransition.then(async () => {
+        const guildId = socket.data.voiceWatchGuildId;
+        if (!guildId || (input?.guildId && (!validId(input.guildId) || input.guildId.toLowerCase() !== guildId))) return;
+        delete socket.data.voiceWatchGuildId;
+        await socket.leave(voiceWatchRoom(guildId));
+      }).catch(() => {});
+    });
+
     socket.on("voice:join", (input: { channelId?: string }, ack?: (result: unknown) => void) => {
       voiceTask(async () => {
         const id = input?.channelId;
@@ -240,6 +373,10 @@ async function main() {
         } catch { socket.data.voiceCanSpeak = false; }
         socket.data.voiceFlags = initialFlags();
         await socket.join(voiceRoom(id));
+        if (socket.data.voiceGuildId) {
+          await socket.join(voiceMembersRoom(socket.data.voiceGuildId));
+          scheduleVoiceRoster(socket.data.voiceGuildId, id);
+        }
         const members = await io.in(voiceRoom(id)).fetchSockets();
         ack?.({ ok: true, peers: members.filter(s => s.id !== socket.id).map(peer) });
         socket.to(voiceRoom(id)).emit("voice:peer-joined", peer(socket));
@@ -249,10 +386,16 @@ async function main() {
     socket.on("voice:state", (input: Partial<VoiceFlags>) => {
       const id = socket.data.voiceChannelId;
       if (!id || !input || !socket.data.voiceFlags) return;
+      let changed = false;
       for (const key of ["muted", "deafened", "video", "screenSharing"] as const) {
-        if (typeof input[key] === "boolean") socket.data.voiceFlags[key] = input[key]!;
+        if (typeof input[key] === "boolean" && input[key] !== socket.data.voiceFlags[key]) {
+          socket.data.voiceFlags[key] = input[key]!;
+          changed = true;
+        }
       }
+      if (!changed) return;
       socket.to(voiceRoom(id)).emit("voice:state", peer(socket));
+      if (socket.data.voiceGuildId) scheduleVoiceRoster(socket.data.voiceGuildId, id);
     });
     socket.on("voice:signal", async (input: { to?: string; signal?: unknown }) => {
       try {
@@ -515,6 +658,8 @@ async function main() {
           delete socket.data.voiceCanSpeak;
           delete socket.data.voiceFlags;
           await socket.leave(voiceRoom(id));
+          await socket.leave(voiceMembersRoom(guildId));
+          scheduleVoiceRoster(guildId, id);
           io.to(voiceRoom(id)).emit("voice:peer-left", { socketId: socket.id, userId });
           socket.emit("access:revoked", { channelId: id });
         }
@@ -531,6 +676,23 @@ async function main() {
     if (validId(guildId)) void revalidateGuild(guildId).catch(() => {});
   });
 
+  // Refresh public voice metadata on every replica after a profile update.
+  // Socket data is local to its owning process, even with the Redis adapter.
+  function updateLocalVoiceProfile(userId: string, user: ClientUser) {
+    for (const id of io.of("/").adapter.rooms.get(userRoom(userId)) || []) {
+      const socket = io.of("/").sockets.get(id);
+      if (!socket) continue;
+      socket.data.voiceUser = user;
+      const channelId = socket.data.voiceChannelId;
+      if (!channelId) continue;
+      socket.to(voiceRoom(channelId)).emit("voice:state", peer(socket));
+      if (socket.data.voiceGuildId) scheduleVoiceRoster(socket.data.voiceGuildId, channelId);
+    }
+  }
+  io.on("internal:voice-profile", (userId: string, user: ClientUser) => {
+    if (validId(userId) && user && user._id === userId) updateLocalVoiceProfile(userId, user);
+  });
+
   async function announcePresence(userId: string) {
     try {
       const [sockets, user, guilds, relationships] = await Promise.all([
@@ -540,6 +702,9 @@ async function main() {
         Relationship.find({ type: "friend", $or: [{ userId }, { recipientId: userId }] }).select("userId recipientId").lean(),
       ]);
       if (!user) return;
+      const profile = voiceProfile(user);
+      updateLocalVoiceProfile(userId, profile);
+      if (process.env.REDIS_URL) io.serverSideEmit("internal:voice-profile", userId, profile);
       const status = sockets.length && !["invisible", "offline"].includes((user as any).status)
         ? (user as any).status || "online" : "offline";
       const safeUser = { ...publicUser(user), status };

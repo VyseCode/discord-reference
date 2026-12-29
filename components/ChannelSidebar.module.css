@@ -134,3 +134,30 @@
 .categoryEdit { display: grid; place-items: center; padding: 2px; opacity: 0; }
 .categoryHeading:hover .categoryEdit, .categoryEdit:focus-visible { opacity: 1; }
 .status.invisible { background: #80848e; }
+.channelRow.voiceConnected .channelButton { color: #e3e7ec; }
+.channelRow.voiceConnected .channelButton svg { color: #3ba55d; }
+.voiceMembers { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 6px; }
+.voiceMember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px 4px 36px;
+  border-radius: 4px;
+  color: #a6a8b0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.voiceMember:hover { background: #24262a; color: #e2e3e7; }
+.voiceMember > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voiceAvatar, .voiceInitials { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; }
+.voiceAvatar { object-fit: cover; }
+.voiceInitials { display: grid; place-items: center; background: #5865f2; color: white; font-size: 10px; font-weight: 650; }
+:global(html[data-theme="light"]) .voiceMember { color: #59616c; }
+:global(html[data-theme="light"]) .voiceMember:hover { background: #d9dde2; color: #25272b; }
+:global(html[data-theme="light"]) .channelRow.voiceConnected .channelButton svg { color: #16834d; }
+@media (prefers-color-scheme: light) {
+  :global(html[data-theme="system"]) .voiceMember { color: #59616c; }
+  :global(html[data-theme="system"]) .voiceMember:hover { background: #d9dde2; color: #25272b; }
+  :global(html[data-theme="system"]) .channelRow.voiceConnected .channelButton svg { color: #16834d; }
+}

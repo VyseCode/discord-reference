@@ -288,6 +288,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
       }
       const count = await Channel.countDocuments({ guildId });
       const channel = await Channel.create({ guildId, name: nameValue(data.name), type, topic: typeof data.topic === "string" ? data.topic.slice(0, 1024) : "", position: count, ...(data.parentId ? { parentId: data.parentId } : {}) });
+      if (type === "voice") await revalidateGuild(guildId);
       return json(channel, 201);
     }
     if (path.length === 4) {

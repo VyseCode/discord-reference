@@ -1,0 +1,16 @@
+.audio { display: none; }
+.enable {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border: 1px solid #666bc5;
+  border-radius: 8px;
+  color: #fff;
+  background: #464ab1;
+  cursor: pointer;
+}

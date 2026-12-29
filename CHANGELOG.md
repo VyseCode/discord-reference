@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Add a full-size voice stage with live participant tiles and speaking indicators.
+- Add camera and screen-share views, pin/focus, fullscreen, and a separate browser window.
+- Show authorized voice participants in channel sidebars and keep a reconnectable voice dock.
+- Preserve separate camera and screen tracks in mesh and LiveKit calls.
+
 ## 0.4.0
 
 - Add shareable routes for direct messages, servers, channels, forum posts, messages, and utility pages.
