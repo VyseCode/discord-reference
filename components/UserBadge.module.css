@@ -1,0 +1,3 @@
+.tag { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; height: 16px; border-radius: 4px; color: #d9dbe0; background: #34363a; font-size: 10px; line-height: 1; font-weight: 600; white-space: nowrap; vertical-align: middle; }
+.tag span { color: #aeb2bd; font-size: 10px; }
+.reward { display: inline-flex; align-items: center; vertical-align: middle; }

@@ -1,0 +1,84 @@
+.rail {
+  width: 64px;
+  flex: 0 0 64px;
+  height: 100%;
+  min-height: 0;
+  background: #1e1f22;
+  color: #dbdee1;
+  position: relative;
+}
+.scroll {
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 16px;
+}
+.scroll::-webkit-scrollbar { display: none; }
+.item {
+  width: 100%;
+  flex: 0 0 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #313338;
+  color: #f2f3f5;
+  font: 600 15px/1 var(--font-sans, "Helvetica Neue", Arial, sans-serif);
+  cursor: pointer;
+  transition: border-radius .16s ease, background-color .16s ease, color .16s ease;
+}
+.icon:hover, .selected { border-radius: 16px; }
+.icon:focus-visible { outline: 2px solid #fff; outline-offset: -3px; border-radius: 16px; }
+.icon img { width: 100%; height: 100%; object-fit: cover; }
+.home { background: #5865f2; color: white; }
+.action { color: #23a55a; }
+.action:hover { color: #fff; background: #23a55a; }
+.divider { width: 32px; height: 2px; flex: 0 0 2px; border-radius: 1px; background: #35363c; margin: 1px 0; }
+.marker { position: absolute; left: 0; width: 4px; height: 0; border-radius: 0 4px 4px 0; background: #fff; transition: height .15s ease; }
+.item:hover .marker { height: 20px; }
+.item .activeMarker { height: 40px; }
+@media (max-width: 700px) {
+  .rail { width: 56px; flex-basis: 56px; }
+  .icon, .item { width: 40px; height: 40px; }
+  .item { flex-basis: 40px; width: 100%; }
+}
+.item .unreadMarker { height: 8px; }
+.badge {
+  position: absolute;
+  right: 3px;
+  bottom: -3px;
+  padding: 0 4px;
+  min-width: 16px;
+  height: 16px;
+  border: 2px solid #1e1f22;
+  border-radius: 10px;
+  box-sizing: content-box;
+  background: #f23f43;
+  color: white;
+  font: 700 10px/16px Arial, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+@media (min-width: 701px) {
+  .rail { width: 68px; flex-basis: 68px; }
+  .scroll { padding-right: 4px; }
+}
+.scroll { padding-top: 0; }

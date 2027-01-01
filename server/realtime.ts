@@ -1,0 +1,516 @@
+/**
+ * Run with `npx tsx server/realtime.ts`. Set MONGODB_URI and AUTH_SECRET to
+ * the same values as Next.js. Set REALTIME_INTERNAL_SECRET on both services
+ * to enable server-side message publication. APP_URL controls allowed origins.
+ * REDIS_URL enables the Socket.IO Redis adapter for multiple realtime replicas.
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { Server, type Socket } from "socket.io";
+import mongoose, { Schema, type Model } from "mongoose";
+import { connectDB } from "./db";
+import { verifyTokenPayload, publicUser } from "./auth";
+import { requireChannelAccess, loadChannelAccessSnapshot } from "./routes/guilds";
+import { isGuildTimedOut } from "./routes/moderation";
+import { listLiveKitUsers, listLiveKitParticipants, revokeLiveKitUser } from "./livekit-admin";
+import { Channel, Guild, Relationship, User } from "../models";
+
+// A unique active ring per DM channel makes accept/cancel atomic across replicas.
+const ringSchema = new Schema({
+  channelId: { type: Schema.Types.ObjectId, required: true, unique: true },
+  callerId: { type: Schema.Types.ObjectId, required: true },
+  recipientIds: [{ type: Schema.Types.ObjectId, required: true }],
+  video: { type: Boolean, default: false },
+  expiresAt: { type: Date, required: true },
+}, { timestamps: true });
+ringSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+const CallRing = (mongoose.models.RealtimeCallRing as Model<Record<string, any>> | undefined) ||
+  mongoose.model<Record<string, any>>("RealtimeCallRing", ringSchema);
+
+type VoiceFlags = { muted: boolean; deafened: boolean; video: boolean; screenSharing: boolean };
+type VoicePeer = VoiceFlags & { socketId: string; userId: string };
+type SocketData = { userId: string; voiceChannelId?: string; voiceGuildId?: string; voiceCanSpeak?: boolean; joinedGuildId?: string; voiceFlags?: VoiceFlags };
+type ClientSocket = Socket<any, any, any, SocketData>;
+const idPattern = /^[a-f\d]{24}$/i;
+const validId = (id: unknown): id is string => typeof id === "string" && idPattern.test(id);
+const channelRoom = (id: string) => `channel:${id}`;
+const voiceRoom = (id: string) => `voice:${id}`;
+const userRoom = (id: string) => `user:${id}`;
+const initialFlags = (): VoiceFlags => ({ muted: false, deafened: false, video: false, screenSharing: false });
+
+async function accessChannel(userId: string, channelId: unknown, voiceOnly = false): Promise<any | null> {
+  if (!validId(channelId)) return null;
+  try {
+    const channel = await requireChannelAccess(channelId, userId, voiceOnly ? "connect" : "view_channel");
+    if (voiceOnly && !["voice", "dm", "group"].includes(channel.type)) return null;
+    if (voiceOnly && channel.guildId && await isGuildTimedOut(String(channel.guildId), userId)) return null;
+    return channel;
+  } catch { return null; }
+}
+
+function peer(socket: { id: string; data: SocketData }): VoicePeer {
+  return { socketId: socket.id, userId: socket.data.userId, ...(socket.data.voiceFlags || initialFlags()) };
+}
+
+function equalSecret(actual: string, expected: string) {
+  const a = Buffer.from(actual), b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function send(res: ServerResponse, status: number, value: unknown) {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(value));
+}
+
+async function readBody(req: IncomingMessage, limit = 256 * 1024): Promise<unknown> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    const buffer = Buffer.from(chunk);
+    size += buffer.length;
+    if (size > limit) throw new Error("Request too large");
+    chunks.push(buffer);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+async function main() {
+  await connectDB();
+  await CallRing.createIndexes();
+  const production = process.env.NODE_ENV === "production";
+  const configuredOrigins = (process.env.REALTIME_ALLOWED_ORIGINS || process.env.SOCKET_CORS_ORIGIN || process.env.APP_URL || "")
+    .split(",").map(s => s.trim().replace(/\/$/, "")).filter(Boolean);
+  const origins = configuredOrigins.length ? configuredOrigins : production ? [] : ["http://localhost:3000", "http://127.0.0.1:3000"];
+  const internalSecret = process.env.REALTIME_INTERNAL_SECRET || process.env.AUTH_SECRET || process.env.JWT_SECRET ||
+    (production ? "" : "discord-clone-development-only-secret");
+  if (production && (!internalSecret || !origins.length)) {
+    throw new Error("Production realtime requires an internal secret and APP_URL or REALTIME_ALLOWED_ORIGINS");
+  }
+
+  const http = createServer(async (req, res) => {
+    const pathname = (req.url || "").split("?")[0];
+    if (req.method === "GET" && pathname === "/health") return send(res, 200, { ok: true });
+    if (req.method !== "POST" || !["/internal/publish", "/internal/revalidate", "/internal/presence"].includes(pathname)) return send(res, 404, { error: "Not found" });
+    if (!internalSecret || !equalSecret(req.headers.authorization || "", `Bearer ${internalSecret}`)) {
+      return send(res, 401, { error: "Unauthorized" });
+    }
+    try {
+      const body = await readBody(req) as { channelId?: string; guildId?: string; userId?: string; event?: string; data?: unknown };
+      if (pathname === "/internal/revalidate") {
+        if (!validId(body.guildId)) return send(res, 400, { error: "Invalid guild" });
+        await revalidateGuild(body.guildId);
+        if (process.env.REDIS_URL) io.serverSideEmit("internal:revalidate", body.guildId);
+        try {
+          if (body.channelId !== undefined) {
+            if (!validId(body.channelId)) return send(res, 400, { error: "Invalid channel" });
+            await revalidateDeletedLiveKitChannel(body.guildId, body.channelId);
+          }
+          await revalidateLiveKitGuild(body.guildId);
+        } catch (error) {
+          console.error("LiveKit permission revalidation failed", error);
+          scheduleLiveKitRevalidation(body.guildId, 1, body.channelId);
+          return send(res, 503, { error: "Media revalidation pending" });
+        }
+      } else if (pathname === "/internal/presence") {
+        if (!validId(body.userId)) return send(res, 400, { error: "Invalid user" });
+        await announcePresence(body.userId);
+      } else {
+        if (!validId(body.channelId) || !["message:new", "message:update", "message:delete", "message:reaction"].includes(body.event || "")) {
+          return send(res, 400, { error: "Invalid event" });
+        }
+        await deliverMessage(body.channelId, body.event!, body.data);
+        // User rooms are cluster-wide. Publish the inbox event only at the
+        // ingress node, never in the Redis server-side message handler.
+        if (body.event === "message:new") await deliverInboxMessage(body.channelId, body.data);
+        if (process.env.REDIS_URL) io.serverSideEmit("internal:message", body.channelId, body.event, body.data);
+      }
+      return send(res, 200, { ok: true });
+    } catch {
+      return send(res, 400, { error: "Invalid request" });
+    }
+  });
+
+  const io = new Server<any, any, any, SocketData>(http, {
+    cors: { origin: origins, credentials: true },
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      callback(null, !origin || origins.includes(origin));
+    },
+    maxHttpBufferSize: 128 * 1024,
+  });
+
+  if (process.env.REDIS_URL) {
+    const { createClient } = await import("redis");
+    const { createAdapter } = await import("@socket.io/redis-adapter");
+    const pub = createClient({ url: process.env.REDIS_URL });
+    const sub = pub.duplicate();
+    await Promise.all([pub.connect(), sub.connect()]);
+    io.adapter(createAdapter(pub, sub));
+  }
+
+  io.use(async (socket, next) => {
+    try {
+      const cookie = (socket.handshake.headers.cookie || "").split(";").map(s => s.trim()).find(s => s.startsWith("session="));
+      const token = cookie && verifyTokenPayload(cookie.slice(8));
+      if (!token) return next(new Error("Unauthorized"));
+      const user: any = await User.findById(token.id).select("passwordChangedAt").lean();
+      if (!user || (user.passwordChangedAt && new Date(user.passwordChangedAt).getTime() > token.issuedAt)) return next(new Error("Unauthorized"));
+      socket.data.userId = token.id;
+      next();
+    } catch {
+      next(new Error("Unauthorized"));
+    }
+  });
+
+  io.on("connection", (socket: ClientSocket) => {
+    const userId = socket.data.userId;
+    const joinedChannels = new Set<string>();
+    let voiceTransition = Promise.resolve();
+    let lastTyping = 0;
+    let signalCount = 0;
+    let signalWindow = Date.now();
+    void Promise.resolve(socket.join(userRoom(userId))).then(() => announcePresence(userId)).catch(() => {});
+
+    // Serialize voice transitions, including disconnect, so rapid joins cannot
+    // leave the socket in multiple voice rooms.
+    const voiceTask = (fn: () => Promise<void>) => {
+      voiceTransition = voiceTransition.then(fn).catch(() => {});
+    };
+    const leaveVoice = async () => {
+      const old = socket.data.voiceChannelId;
+      if (!old) return;
+      delete socket.data.voiceChannelId;
+      delete socket.data.voiceGuildId;
+      delete socket.data.voiceCanSpeak;
+      delete socket.data.voiceFlags;
+      await socket.leave(voiceRoom(old));
+      io.to(voiceRoom(old)).emit("voice:peer-left", { socketId: socket.id, userId });
+    };
+
+    socket.on("channel:join", async (input: { channelId?: string }, ack?: (result: unknown) => void) => {
+      try {
+        const id = input?.channelId;
+        const channel = await accessChannel(userId, id);
+        if (!validId(id) || !channel) return ack?.({ ok: false, error: "Forbidden" });
+        // Each client has a single active text channel.
+        for (const previous of joinedChannels) {
+          if (previous !== id) { await socket.leave(channelRoom(previous)); joinedChannels.delete(previous); }
+        }
+        await socket.join(channelRoom(id));
+        joinedChannels.add(id);
+        socket.data.joinedGuildId = channel.guildId ? String(channel.guildId) : undefined;
+        ack?.({ ok: true });
+      } catch { ack?.({ ok: false, error: "Unable to join channel" }); }
+    });
+    socket.on("channel:leave", async (input: { channelId?: string }) => {
+      if (!validId(input?.channelId)) return;
+      joinedChannels.delete(input.channelId);
+      delete socket.data.joinedGuildId;
+      await socket.leave(channelRoom(input.channelId));
+    });
+    socket.on("typing:start", (input: { channelId?: string }) => {
+      const id = input?.channelId;
+      if (!validId(id) || !joinedChannels.has(id) || !socket.rooms.has(channelRoom(id)) || Date.now() - lastTyping < 1000) return;
+      lastTyping = Date.now();
+      socket.to(channelRoom(id)).emit("typing:update", { channelId: id, userId });
+    });
+
+    socket.on("voice:join", (input: { channelId?: string }, ack?: (result: unknown) => void) => {
+      voiceTask(async () => {
+        const id = input?.channelId;
+        const channel = await accessChannel(userId, id, true);
+        if (!validId(id) || !channel) return ack?.({ ok: false, error: "Forbidden" });
+        if (socket.data.voiceChannelId === id) {
+          const members = await io.in(voiceRoom(id)).fetchSockets();
+          return ack?.({ ok: true, peers: members.filter(s => s.id !== socket.id).map(peer) });
+        }
+        await leaveVoice();
+        if (!socket.connected) return ack?.({ ok: false, error: "Disconnected" });
+        socket.data.voiceChannelId = id;
+        socket.data.voiceGuildId = channel.guildId ? String(channel.guildId) : undefined;
+        try {
+          await requireChannelAccess(id, userId, "speak");
+          socket.data.voiceCanSpeak = true;
+        } catch { socket.data.voiceCanSpeak = false; }
+        socket.data.voiceFlags = initialFlags();
+        await socket.join(voiceRoom(id));
+        const members = await io.in(voiceRoom(id)).fetchSockets();
+        ack?.({ ok: true, peers: members.filter(s => s.id !== socket.id).map(peer) });
+        socket.to(voiceRoom(id)).emit("voice:peer-joined", peer(socket));
+      });
+    });
+    socket.on("voice:leave", () => voiceTask(leaveVoice));
+    socket.on("voice:state", (input: Partial<VoiceFlags>) => {
+      const id = socket.data.voiceChannelId;
+      if (!id || !input || !socket.data.voiceFlags) return;
+      for (const key of ["muted", "deafened", "video", "screenSharing"] as const) {
+        if (typeof input[key] === "boolean") socket.data.voiceFlags[key] = input[key]!;
+      }
+      socket.to(voiceRoom(id)).emit("voice:state", peer(socket));
+    });
+    socket.on("voice:signal", async (input: { to?: string; signal?: unknown }) => {
+      try {
+        const id = socket.data.voiceChannelId;
+        if (!id || !input || typeof input.to !== "string" || input.to.length > 128 ||
+            !input.signal || typeof input.signal !== "object") return;
+        if (Date.now() - signalWindow > 1000) { signalWindow = Date.now(); signalCount = 0; }
+        if (++signalCount > 100) return;
+        if (!await accessChannel(userId, id, true)) return;
+        const targets = await io.in(input.to).fetchSockets();
+        const target = targets.find(s => s.id === input.to && s.data.voiceChannelId === id);
+        if (!target || !await accessChannel(target.data.userId, id, true)) return;
+        io.to(input.to).emit("voice:signal", { from: socket.id, signal: input.signal });
+      } catch { /* transient adapter failure */ }
+    });
+    let lastRing = 0;
+    socket.on("call:ring", async (input: { channelId?: string; video?: boolean }, ack?: (result: unknown) => void) => {
+      try {
+        if (Date.now() - lastRing < 3000) return ack?.({ ok: false, error: "Please wait before calling again" });
+        lastRing = Date.now();
+        const channel = await accessChannel(userId, input?.channelId, true);
+        if (!channel || channel.guildId || !["dm", "group"].includes(channel.type)) return ack?.({ ok: false, error: "Call unavailable" });
+        const channelId = String(channel._id);
+        const allRecipients = (channel.recipientIds || []).map(String).filter((id: string) => id !== userId);
+        const blocked = await Relationship.find({
+          type: "blocked", $or: [
+            { userId, recipientId: { $in: allRecipients } },
+            { recipientId: userId, userId: { $in: allRecipients } },
+          ],
+        }).select("userId recipientId").lean() as any[];
+        const blockedIds = new Set(blocked.map(r => String(r.userId) === userId ? String(r.recipientId) : String(r.userId)));
+        const recipientIds = allRecipients.filter((id: string) => !blockedIds.has(id));
+        if (!recipientIds.length || (await io.in(voiceRoom(channelId)).fetchSockets()).length) {
+          return ack?.({ ok: false, error: "Call unavailable" });
+        }
+        await CallRing.deleteOne({ channelId, expiresAt: { $lte: new Date() } });
+        const ring: any = await CallRing.create({
+          channelId, callerId: userId, recipientIds, video: input?.video === true,
+          expiresAt: new Date(Date.now() + 30000),
+        });
+        const callId = String(ring._id);
+        for (const recipient of recipientIds) io.to(userRoom(recipient)).emit("call:incoming", {
+          callId, channelId, callerId: userId, video: ring.video,
+        });
+        const timeout = setTimeout(() => {
+          void CallRing.findOneAndDelete({ _id: callId, expiresAt: { $lte: new Date() } })
+            .then((expired: any) => {
+              if (!expired) return;
+              for (const id of [String(expired.callerId), ...expired.recipientIds.map(String)]) {
+                io.to(userRoom(id)).emit("call:ended", { callId, reason: "timeout" });
+              }
+            }).catch(() => {});
+        }, 30500);
+        timeout.unref();
+        ack?.({ ok: true, callId });
+      } catch { ack?.({ ok: false, error: "Call unavailable" }); }
+    });
+
+    socket.on("call:accept", async (input: { callId?: string }, ack?: (result: unknown) => void) => {
+      try {
+        if (!validId(input?.callId)) return ack?.({ ok: false, error: "Call unavailable" });
+        const ring: any = await CallRing.findOne({ _id: input.callId, recipientIds: userId, expiresAt: { $gt: new Date() } }).lean();
+        if (!ring || !await accessChannel(userId, String(ring.channelId), true)) return ack?.({ ok: false, error: "Call unavailable" });
+        const accepted: any = await CallRing.findOneAndDelete({ _id: input.callId, recipientIds: userId, expiresAt: { $gt: new Date() } });
+        if (!accepted) return ack?.({ ok: false, error: "Call unavailable" });
+        const event = { callId: String(accepted._id), channelId: String(accepted.channelId), calleeId: userId };
+        io.to(userRoom(String(accepted.callerId))).emit("call:accepted", event);
+        io.to(userRoom(userId)).emit("call:accepted", event);
+        for (const id of accepted.recipientIds.map(String)) {
+          if (id !== userId) io.to(userRoom(id)).emit("call:ended", { callId: event.callId, reason: "answered" });
+        }
+        ack?.({ ok: true });
+      } catch { ack?.({ ok: false, error: "Call unavailable" }); }
+    });
+
+    socket.on("call:decline", async (input: { callId?: string }, ack?: (result: unknown) => void) => {
+      try {
+        if (!validId(input?.callId)) return ack?.({ ok: false, error: "Call unavailable" });
+        const ring: any = await CallRing.findOneAndUpdate(
+          { _id: input.callId, recipientIds: userId, expiresAt: { $gt: new Date() } },
+          { $pull: { recipientIds: userId } }, { returnDocument: 'after' }
+        );
+        if (!ring) return ack?.({ ok: false, error: "Call unavailable" });
+        io.to(userRoom(userId)).emit("call:ended", { callId: input.callId, reason: "declined" });
+        if (!ring.recipientIds.length) {
+          await CallRing.deleteOne({ _id: ring._id, recipientIds: { $size: 0 } });
+          io.to(userRoom(String(ring.callerId))).emit("call:ended", { callId: input.callId, reason: "declined" });
+        }
+        ack?.({ ok: true });
+      } catch { ack?.({ ok: false, error: "Call unavailable" }); }
+    });
+
+    socket.on("call:cancel", async (input: { callId?: string }, ack?: (result: unknown) => void) => {
+      try {
+        if (!validId(input?.callId)) return ack?.({ ok: false, error: "Call unavailable" });
+        const ring: any = await CallRing.findOneAndDelete({ _id: input.callId, callerId: userId });
+        if (!ring) return ack?.({ ok: false, error: "Call unavailable" });
+        for (const id of [String(ring.callerId), ...ring.recipientIds.map(String)]) {
+          io.to(userRoom(id)).emit("call:ended", { callId: input.callId, reason: "cancelled" });
+        }
+        ack?.({ ok: true });
+      } catch { ack?.({ ok: false, error: "Call unavailable" }); }
+    });
+    socket.on("disconnecting", () => voiceTask(leaveVoice));
+    socket.on("disconnect", () => { void announcePresence(userId); });
+  });
+
+  // Check access again at delivery time. This also protects against missed
+  // invalidation notifications when permissions change during a connection.
+  async function deliverMessage(channelId: string, event: string, data: unknown) {
+    const recipients = [...(io.of("/").adapter.rooms.get(channelRoom(channelId)) || [])]
+      .map(id => io.of("/").sockets.get(id)).filter((s): s is ClientSocket => !!s);
+    if (!recipients.length) return;
+    const canView = await loadChannelAccessSnapshot(channelId);
+    for (const socket of recipients) {
+      if (canView(socket.data.userId)) socket.emit(event, data);
+    }
+  }
+
+  async function deliverInboxMessage(channelId: string, data: unknown) {
+    if (!data || typeof data !== "object") return;
+    const message = data as { channelId?: string; authorId?: string };
+    if (!validId(message.authorId) || (message.channelId && String(message.channelId) !== channelId)) return;
+    const channel: any = await Channel.findById(channelId).select("type guildId recipientIds").lean();
+    if (!channel || channel.guildId || !["dm", "group"].includes(channel.type)) return;
+    const members: string[] = [...new Set<string>((channel.recipientIds || []).map(String))];
+    if (!members.includes(message.authorId)) return;
+    // Match the direct-message send policy. Group membership remains the
+    // authority for group messages, including when users have blocked peers.
+    if (channel.type === "dm" && await Relationship.exists({
+      type: "blocked", $or: [
+        { userId: message.authorId, recipientId: { $in: members } },
+        { recipientId: message.authorId, userId: { $in: members } },
+      ],
+    })) {
+      io.to(userRoom(message.authorId)).emit("inbox:message", { message: data, channelId });
+      return;
+    }
+    if (members.length) io.to(members.map(userRoom)).emit("inbox:message", { message: data, channelId });
+  }
+
+  async function revalidateDeletedLiveKitChannel(guildId: string, channelId: string) {
+    // Channel deletion removes the database record before the guild sweep.
+    // The authenticated caller can supply its ID so the orphaned room closes.
+    const channel: any = await Channel.findById(channelId).select("guildId").lean();
+    if (channel) {
+      if (String(channel.guildId) !== guildId) throw new Error("Channel does not belong to guild");
+      return;
+    }
+    if (!(process.env.LIVEKIT_INTERNAL_URL || process.env.LIVEKIT_URL) ||
+        !process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET) return;
+    const users = await listLiveKitUsers(channelId);
+    await Promise.all(users.map(async userId => {
+      await revokeLiveKitUser(channelId, userId);
+      io.to(userRoom(userId)).emit("access:revoked", { channelId, reason: "channel_deleted" });
+    }));
+  }
+
+  async function revalidateLiveKitGuild(guildId: string) {
+    if (!(process.env.LIVEKIT_INTERNAL_URL || process.env.LIVEKIT_URL) ||
+        !process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET) return;
+    // LiveKit participants can outlive a Socket.IO connection. Enumerate
+    // media rooms directly, including sessions on other devices.
+    const channels = await Channel.find({ guildId, type: "voice" }).select("_id").lean() as any[];
+    for (let i = 0; i < channels.length; i += 8) {
+      await Promise.all(channels.slice(i, i + 8).map(async channel => {
+        const channelId = String(channel._id);
+        const [users, canAccess] = await Promise.all([
+          listLiveKitParticipants(channelId), loadChannelAccessSnapshot(channelId),
+        ]);
+        await Promise.all(users.map(async ({ userId, canPublish }) => {
+          const allowed = canAccess(userId, "connect") && (!canPublish || canAccess(userId, "speak")) &&
+            !await isGuildTimedOut(guildId, userId);
+          if (allowed) return;
+          await revokeLiveKitUser(channelId, userId);
+          io.to(userRoom(userId)).emit("access:revoked", { channelId, reason: "permissions_changed" });
+        }));
+      }));
+    }
+  }
+
+  function scheduleLiveKitRevalidation(guildId: string, attempt: number, channelId?: string) {
+    if (attempt > 5) return;
+    const timer = setTimeout(() => {
+      void (async () => {
+        if (channelId) await revalidateDeletedLiveKitChannel(guildId, channelId);
+        await revalidateLiveKitGuild(guildId);
+      })().catch(error => {
+        console.error("LiveKit permission revalidation retry failed", error);
+        scheduleLiveKitRevalidation(guildId, attempt + 1, channelId);
+      });
+    }, Math.min(30000, 1000 * 2 ** attempt));
+    timer.unref();
+  }
+
+  async function revalidateGuild(guildId: string) {
+    for (const socket of io.of("/").sockets.values()) {
+      const userId = socket.data.userId;
+      if (socket.data.joinedGuildId === guildId) {
+        const rooms = [...socket.rooms].filter(r => r.startsWith("channel:"));
+        for (const room of rooms) {
+          const id = room.slice(8);
+          if (!await accessChannel(userId, id)) {
+            await socket.leave(room);
+            delete socket.data.joinedGuildId;
+            socket.emit("access:revoked", { channelId: id });
+          }
+        }
+      }
+      if (socket.data.voiceGuildId === guildId && socket.data.voiceChannelId) {
+        const id = socket.data.voiceChannelId;
+        let permitted = !!await accessChannel(userId, id, true);
+        if (permitted && socket.data.voiceCanSpeak) {
+          try { await requireChannelAccess(id, userId, "speak"); }
+          catch { permitted = false; }
+        }
+        if (!permitted) {
+          delete socket.data.voiceChannelId;
+          delete socket.data.voiceGuildId;
+          delete socket.data.voiceCanSpeak;
+          delete socket.data.voiceFlags;
+          await socket.leave(voiceRoom(id));
+          io.to(voiceRoom(id)).emit("voice:peer-left", { socketId: socket.id, userId });
+          socket.emit("access:revoked", { channelId: id });
+        }
+      }
+    }
+  }
+
+  io.on("internal:message", (channelId: string, event: string, data: unknown) => {
+    if (validId(channelId) && ["message:new", "message:update", "message:delete", "message:reaction"].includes(event)) {
+      void deliverMessage(channelId, event, data).catch(() => {});
+    }
+  });
+  io.on("internal:revalidate", (guildId: string) => {
+    if (validId(guildId)) void revalidateGuild(guildId).catch(() => {});
+  });
+
+  async function announcePresence(userId: string) {
+    try {
+      const [sockets, user, guilds, relationships] = await Promise.all([
+        io.in(userRoom(userId)).fetchSockets(),
+        User.findById(userId).lean(),
+        Guild.find({ memberIds: userId }).select("memberIds").lean(),
+        Relationship.find({ type: "friend", $or: [{ userId }, { recipientId: userId }] }).select("userId recipientId").lean(),
+      ]);
+      if (!user) return;
+      const status = sockets.length && !["invisible", "offline"].includes((user as any).status)
+        ? (user as any).status || "online" : "offline";
+      const safeUser = { ...publicUser(user), status };
+      const recipients = new Set<string>();
+      for (const guild of guilds as any[]) for (const member of guild.memberIds || []) recipients.add(String(member));
+      for (const relation of relationships as any[]) {
+        recipients.add(String(relation.userId) === userId ? String(relation.recipientId) : String(relation.userId));
+      }
+      recipients.delete(userId);
+      for (const recipient of recipients) io.to(userRoom(recipient)).emit("presence:update", {
+        userId, online: status !== "offline", status, user: safeUser,
+      });
+    } catch { /* presence is best effort */ }
+  }
+
+  const port = Number(process.env.REALTIME_PORT || 3001);
+  http.listen(port, () => console.log(`Realtime server listening on port ${port}`));
+}
+
+main().catch(error => { console.error("Realtime startup failed", error); process.exitCode = 1; });
