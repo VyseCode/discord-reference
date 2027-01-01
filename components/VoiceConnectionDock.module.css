@@ -1,0 +1,76 @@
+.dock {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 8px 6px;
+  padding: 10px 8px;
+  border: 1px solid #303238;
+  border-radius: 8px;
+  background: #202226;
+  color: #d9dce2;
+}
+.dock .open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.open > svg { flex: 0 0 auto; }
+.onlineIcon, .online { color: #44c985; }
+.offlineIcon, .offline { color: #b5b8c0; }
+.labels { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.labels strong { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.labels small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #a7aab2;
+  font-size: 11px;
+}
+.actions { display: flex; align-items: center; flex: 0 0 auto; gap: 2px; }
+.dock .actions button {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #b5b8c0;
+  cursor: pointer;
+}
+.dock button:hover { background: #303238; color: #f2f3f5; }
+.dock .actions .leave:hover { color: #ff7d82; background: #41292e; }
+.dock button:focus-visible { outline: 2px solid #7983f5; outline-offset: 1px; }
+
+:global(html[data-theme="light"]) .dock { background: #e6e8eb; border-color: #cbd0d7; color: #34383e; }
+:global(html[data-theme="light"]) .dock .online,
+:global(html[data-theme="light"]) .dock .onlineIcon { color: #16834d; }
+:global(html[data-theme="light"]) .dock .offline,
+:global(html[data-theme="light"]) .dock .offlineIcon,
+:global(html[data-theme="light"]) .labels small { color: #626b76; }
+:global(html[data-theme="light"]) .dock .actions button { color: #59616c; }
+:global(html[data-theme="light"]) .dock button:hover { background: #d2d7df; color: #25272b; }
+:global(html[data-theme="light"]) .dock .actions .leave:hover { color: #b92432; background: #f9dce0; }
+@media (prefers-color-scheme: light) {
+  :global(html[data-theme="system"]) .dock { background: #e6e8eb; border-color: #cbd0d7; color: #34383e; }
+  :global(html[data-theme="system"]) .dock .online,
+  :global(html[data-theme="system"]) .dock .onlineIcon { color: #16834d; }
+  :global(html[data-theme="system"]) .dock .offline,
+  :global(html[data-theme="system"]) .dock .offlineIcon,
+  :global(html[data-theme="system"]) .labels small { color: #626b76; }
+  :global(html[data-theme="system"]) .dock .actions button { color: #59616c; }
+  :global(html[data-theme="system"]) .dock button:hover { background: #d2d7df; color: #25272b; }
+  :global(html[data-theme="system"]) .dock .actions .leave:hover { color: #b92432; background: #f9dce0; }
+}

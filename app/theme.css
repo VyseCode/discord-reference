@@ -372,26 +372,6 @@ html[data-theme="light"] [class*="UtilityViews_joinGuild__"]{border:0;background
 html[data-theme="light"] [class*="UtilityViews_preferences__"]{background:#e5e7eb;}
 html[data-theme="light"] [class*="UtilityViews_prefRow__"]{color:#3d434c;}
 html[data-theme="light"] [class*="UtilityViews_prefRow__"] select{background:#e0e3e7;color:#25272b;border:0;}
-html[data-theme="light"] [class*="VoicePanel_panel__"]{background:#e1e4e8;color:#25272b;border-bottom:1px solid #dfe2e7;}
-html[data-theme="light"] [class*="VoicePanel_status__"]{color:#59616c;}
-html[data-theme="light"] [class*="VoicePanel_online__"]{background:#3ba55d;}
-html[data-theme="light"] [class*="VoicePanel_offline__"]{background:#3ba55d;}
-html[data-theme="light"] [class*="VoicePanel_offline__"]{background:#80848e;}
-html[data-theme="light"] [class*="VoicePanel_count__"]{color:#59616c;}
-html[data-theme="light"] [class*="VoicePanel_tile__"]{background:#e5e7eb;}
-html[data-theme="light"] [class*="VoicePanel_video__"]{background:#dfe2e7;}
-html[data-theme="light"] [class*="VoicePanel_tileLabel__"]{background:#111b;}
-html[data-theme="light"] [class*="VoicePanel_controls__"] button{border:0;color:#25272b;}
-html[data-theme="light"] [class*="VoicePanel_error__"] button{border:0;color:#25272b;}
-html[data-theme="light"] [class*="VoicePanel_enableAudio__"]{border:0;color:#25272b;}
-html[data-theme="light"] [class*="VoicePanel_controls__"] button{background:#d5d9df;}
-html[data-theme="light"] [class*="VoicePanel_controls__"] button:hover{background:#c4cad3;}
-html[data-theme="light"] [class*="VoicePanel_controls__"] button[class*="VoicePanel_active__"]{background:#4b4f9f;}
-html[data-theme="light"] [class*="VoicePanel_controls__"] button[class*="VoicePanel_disconnect__"]{background:#da373c;}
-html[data-theme="light"] [class*="VoicePanel_controls__"] button[class*="VoicePanel_disconnect__"]:hover{background:#b52d32;}
-html[data-theme="light"] [class*="VoicePanel_error__"]{color:#ffb4b7;background:#fce4e7;}
-html[data-theme="light"] [class*="VoicePanel_error__"] button{background:#d1d6de;}
-html[data-theme="light"] [class*="VoicePanel_enableAudio__"]{background:#d1d6de;}
 html[data-theme="light"] [class*="Workspace_app__"]{background:#d9dce1;color:#34383e;}
 html[data-theme="light"] [class*="Workspace_titlebar__"]{color:#34383e;background:#d9dce1;}
 html[data-theme="light"] [class*="Workspace_title__"] svg{color:#626b76;}
@@ -800,26 +780,6 @@ html[data-theme="system"] [class*="UtilityViews_joinGuild__"]{border:0;backgroun
 html[data-theme="system"] [class*="UtilityViews_preferences__"]{background:#e5e7eb;}
 html[data-theme="system"] [class*="UtilityViews_prefRow__"]{color:#3d434c;}
 html[data-theme="system"] [class*="UtilityViews_prefRow__"] select{background:#e0e3e7;color:#25272b;border:0;}
-html[data-theme="system"] [class*="VoicePanel_panel__"]{background:#e1e4e8;color:#25272b;border-bottom:1px solid #dfe2e7;}
-html[data-theme="system"] [class*="VoicePanel_status__"]{color:#59616c;}
-html[data-theme="system"] [class*="VoicePanel_online__"]{background:#3ba55d;}
-html[data-theme="system"] [class*="VoicePanel_offline__"]{background:#3ba55d;}
-html[data-theme="system"] [class*="VoicePanel_offline__"]{background:#80848e;}
-html[data-theme="system"] [class*="VoicePanel_count__"]{color:#59616c;}
-html[data-theme="system"] [class*="VoicePanel_tile__"]{background:#e5e7eb;}
-html[data-theme="system"] [class*="VoicePanel_video__"]{background:#dfe2e7;}
-html[data-theme="system"] [class*="VoicePanel_tileLabel__"]{background:#111b;}
-html[data-theme="system"] [class*="VoicePanel_controls__"] button{border:0;color:#25272b;}
-html[data-theme="system"] [class*="VoicePanel_error__"] button{border:0;color:#25272b;}
-html[data-theme="system"] [class*="VoicePanel_enableAudio__"]{border:0;color:#25272b;}
-html[data-theme="system"] [class*="VoicePanel_controls__"] button{background:#d5d9df;}
-html[data-theme="system"] [class*="VoicePanel_controls__"] button:hover{background:#c4cad3;}
-html[data-theme="system"] [class*="VoicePanel_controls__"] button[class*="VoicePanel_active__"]{background:#4b4f9f;}
-html[data-theme="system"] [class*="VoicePanel_controls__"] button[class*="VoicePanel_disconnect__"]{background:#da373c;}
-html[data-theme="system"] [class*="VoicePanel_controls__"] button[class*="VoicePanel_disconnect__"]:hover{background:#b52d32;}
-html[data-theme="system"] [class*="VoicePanel_error__"]{color:#ffb4b7;background:#fce4e7;}
-html[data-theme="system"] [class*="VoicePanel_error__"] button{background:#d1d6de;}
-html[data-theme="system"] [class*="VoicePanel_enableAudio__"]{background:#d1d6de;}
 html[data-theme="system"] [class*="Workspace_app__"]{background:#d9dce1;color:#34383e;}
 html[data-theme="system"] [class*="Workspace_titlebar__"]{color:#34383e;background:#d9dce1;}
 html[data-theme="system"] [class*="Workspace_title__"] svg{color:#626b76;}
@@ -863,3 +823,11 @@ html[data-compact="true"] [class*="MessageList_message__"] { margin-top: 2px; pa
 html[data-compact="true"] [class*="MessageList_avatarSlot__"] { display: none; }
 html[data-compact="true"] [class*="MessageList_meta__"] { min-height: 0; }
 html[data-show-timestamps="false"] [class*="MessageList_meta__"] time { display: none; }
+
+/* Voice connection controls follow the workspace theme. */
+html[data-theme="light"] [class*="VoiceConnectionDock_dock__"] { background: #e1e4e8; color: #25272b; }
+html[data-theme="light"] [class*="VoiceConnectionDock_labels__"] small { color: #59616c; }
+@media (prefers-color-scheme: light) {
+  html[data-theme="system"] [class*="VoiceConnectionDock_dock__"] { background: #e1e4e8; color: #25272b; }
+  html[data-theme="system"] [class*="VoiceConnectionDock_labels__"] small { color: #59616c; }
+}

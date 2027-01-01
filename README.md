@@ -40,6 +40,7 @@ Run `npm run dev` in another terminal. Redis is optional for a single realtime p
 - Direct and group messages, friend requests, blocking, replies, editing, reactions, pins, search and uploads
 - Real-time message delivery, typing, read state, notifications and DM call invitations
 - Voice, camera and screen sharing using WebRTC, with optional LiveKit SFU support
+- Full-size voice stage, participant roster, focused tiles, fullscreen and browser popout
 - Community quests, virtual credits, cosmetic purchases and equipped profile rewards
 
 ## Navigation
@@ -55,6 +56,14 @@ The workspace uses shareable URLs and supports browser back/forward and refresh.
 Settings, search, pins and the inbox panel open over the current view. The inbox also has a direct `/notifications` route. Links require an account with access to the conversation. A signed-out visitor can sign in and return to the original link.
 
 See [navigation design](docs/NAVIGATION.md) for the route and overlay decisions.
+
+## Voice stage
+
+Select a voice channel and choose **Join Voice** if you opened its URL directly. The stage shows connected participants and their camera or screen-share tiles. Use **Pin to focus** for a larger tile, **Fullscreen** to fill the browser display, or **Pop out voice stage** for a separate window. Minimize the stage to browse other channels while staying connected, then reopen it from the voice dock.
+
+The sidebar mute and deafen controls carry into the next connection. Unmute and undeafen to begin sending microphone audio.
+
+Microphone, camera and screen capture require browser permission and a secure context (HTTPS or localhost). Screen audio availability depends on the browser and the source selected in its capture dialog. Browser pop-up and autoplay policies can require an additional user action. Keep the main Cordspace tab open while using a popped-out stage because it owns the voice connection. For production media scaling, configure LiveKit and TURN as described in the deployment guide.
 
 ## Scale and deployment
 

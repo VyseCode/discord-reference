@@ -25,7 +25,11 @@ import ActionDialogs from './ActionDialogs';
 import MemberList from './MemberList';
 import SearchResults from './SearchResults';
 import UtilityViews from './UtilityViews';
-import VoicePanel from './VoicePanel';
+import VoiceStage from './VoiceStage';
+import VoiceAudio from './VoiceAudio';
+import VoiceConnectionDock from './VoiceConnectionDock';
+import VoiceLobby from './VoiceLobby';
+import { useVoiceRoster } from '../lib/useVoiceRoster';
 import CallOverlay, { useCalls } from './CallOverlay';
 import ModerationPanel from './ModerationPanel';
 import ForumView from './ForumView';
@@ -127,6 +131,7 @@ export default function Workspace() {
   const [connection, setConnection] = useState(false);
   const [typing, setTyping] = useState<string[]>([]);
   const [voiceChannel, setVoiceChannel] = useState<string | null>(null);
+  const [voiceStageOpen, setVoiceStageOpen] = useState(false);
   const [videoOnJoin, setVideoOnJoin] = useState(false);
   const [previewMuted, setPreviewMuted] = useState(true);
   const [previewDeafened, setPreviewDeafened] = useState(false);
@@ -139,14 +144,21 @@ export default function Workspace() {
   const messageGeneration = useRef(0);
   const refreshGeneration = useRef(0);
   const socialBusy = useRef(false);
-  const voice = useVoice({ socket, channelId: voiceChannel, videoOnJoin });
+  const voice = useVoice({ socket, channelId: voiceChannel, videoOnJoin,
+    initialMuted: previewMuted, initialDeafened: previewDeafened });
+  const voiceRoster = useVoiceRoster(socket, guildId);
+  const rosterUsers = useMemo(() => Object.fromEntries(Object.entries(voiceRoster).map(([id, members]) => {
+    const users = members.map(m => m.user || { _id: m.userId, username: 'Participant' });
+    return [id, [...new Map(users.map(u => [u._id, u])).values()]];
+  })), [voiceRoster]);
   const calls = useCalls({
     socket,
     onConnect: ({ channelId: id, video }) => {
       const selected = [...(bootRef.current?.channels || []), ...(bootRef.current?.dms || [])].find(c => c._id === id);
       if (selected) visit(channelPath(selected));
       else { visit(dmPath(id)); void refresh().catch(() => {}); }
-      setVideoOnJoin(video); setVoiceChannel(id);
+      if (voiceChannel && voice.connected) { setPreviewMuted(voice.muted); setPreviewDeafened(voice.deafened); }
+      setVideoOnJoin(video); setVoiceChannel(id); setVoiceStageOpen(true);
     },
     onError: message => { setNotice(message); if (noticeTimer.current) clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(''), 4500); }
   });
@@ -158,12 +170,14 @@ export default function Workspace() {
   const recipient = otherUser(channel, boot?.user._id);
   const title = channel?.type === 'dm' ? label(recipient || undefined) : channel?.name || 'Direct Messages';
   const dialogChannel = boot?.channels.find(c => c._id === editChannelId) || channel;
-  const voiceName = [...(boot?.channels || []), ...(boot?.dms || [])].find(c => c._id === voiceChannel)?.name;
+  const voiceTarget = [...(boot?.channels || []), ...(boot?.dms || [])].find(c => c._id === voiceChannel);
+  const voiceName = voiceTarget?.name || label(otherUser(voiceTarget || null, boot?.user._id) || undefined);
   const allUsers = useMemo(() => {
     if (!boot) return [];
-    const users = [boot.user, ...boot.dms.flatMap(c => c.recipients || []), ...[...boot.friends, ...boot.incoming, ...boot.outgoing].flatMap(r => r.user ? [r.user] : [])];
+    const users = [boot.user, ...boot.dms.flatMap(c => c.recipients || []), ...[...boot.friends, ...boot.incoming, ...boot.outgoing].flatMap(r => r.user ? [r.user] : []),
+      ...Object.values(rosterUsers).flat(), ...voice.peers.flatMap(p => p.user ? [p.user] : [])];
     return Array.from(new Map(users.map(u => [u._id, u])).values());
-  }, [boot]);
+  }, [boot, rosterUsers, voice.peers]);
 
   const toast = useCallback((message: string) => {
     setNotice(message);
@@ -213,6 +227,8 @@ export default function Workspace() {
     const key = pathname;
     if (appliedPath.current === key) return;
     appliedPath.current = key;
+    const routeChannel = route.kind === 'dm' || route.kind === 'guild' ? route.channelId : null;
+    setVoiceStageOpen(!!routeChannel && routeChannel === voiceRef.current && !('messageId' in route && route.messageId));
     setSearch(''); setPopover(null); setMobileNav(false); setFullProfile(false);
     setDialog(null); setEdit(null); setSocialConfirm(null); setFocusedMessageId(null);
     setSettings(false); setModeration(false); setAddServer(false); setAccountMenu(false);
@@ -318,7 +334,7 @@ export default function Workspace() {
     });
     s.on('access:revoked', ({ channelId: revoked }: {channelId: string}) => {
       toast('Channel access changed.');
-      if (voiceRef.current === revoked) setVoiceChannel(null);
+      if (voiceRef.current === revoked) { setVoiceChannel(null); setVoiceStageOpen(false); }
       if (activeRef.current === revoked) visit(homePath(), true);
       void refresh().catch(() => {});
     });
@@ -530,12 +546,24 @@ export default function Workspace() {
     else if (action === 'channel-info') toast(channel?.topic || 'No channel topic set');
   }
   function call(id: string, video = false) {
+    if (voiceChannel === id) { setVoiceStageOpen(true); return; }
     if (!connection) { toast('Realtime connection is unavailable. Check the realtime server.'); return; }
     const target = [...(boot?.channels || []), ...(boot?.dms || [])].find(c => c._id === id);
     if (target?.type === 'dm' || target?.type === 'group') { void calls.ring(id, video); return; }
-    setVideoOnJoin(video); setVoiceChannel(id);
+    if (voiceChannel && voice.connected) { setPreviewMuted(voice.muted); setPreviewDeafened(voice.deafened); }
+    setVideoOnJoin(video); setVoiceChannel(id); setVoiceStageOpen(true);
+  }
+  function leaveVoice() {
+    if (voice.connected) { setPreviewMuted(voice.muted); setPreviewDeafened(voice.deafened); }
+    voice.leave(); setVoiceChannel(null); setVoiceStageOpen(false);
+  }
+  function openVoiceStage() {
+    if (!voiceChannel) return;
+    if (voiceTarget) visit(channelPath(voiceTarget));
+    setVoiceStageOpen(true);
   }
   function voiceToggle(kind: string) {
+    if (voiceChannel && !voice.connected) { toast('Voice is not connected yet. Open the voice stage to retry.'); return; }
     if (voiceChannel && voice.connected) {
       if (kind === 'mute') voice.toggleMute();
       else voice.toggleDeafen();
@@ -546,7 +574,7 @@ export default function Workspace() {
     try { await api('/auth/logout', { method: 'POST' }); }
     catch { toast('Could not sign out. Check the connection and try again.'); return; }
     refreshGeneration.current++;
-    setSocket(null); setVoiceChannel(null); setAccountMenu(false); setDemoMode(false);
+    setSocket(null); setVoiceChannel(null); setVoiceStageOpen(false); setAccountMenu(false); setDemoMode(false);
     setBoot(null); setChannelId(null); setGuildId(null); setProfile(null); setSettings(false);
     setDialog(null); setModeration(false); setSocialConfirm(null); setMessages([]);
     document.documentElement.dataset.theme = 'dark';
@@ -597,6 +625,10 @@ export default function Workspace() {
   const muted = voiceChannel ? voice.muted : previewMuted;
   const deafened = voiceChannel ? voice.deafened : previewDeafened;
   const showChat = page === 'chat';
+  const showVoiceStage = !!voiceChannel && voiceStageOpen;
+  const voiceLobby = showChat && channel?.type === 'voice' && channel._id !== voiceChannel;
+  const voiceDock = voiceChannel ? <VoiceConnectionDock channelName={voiceName} connected={voice.connected}
+    connecting={voice.connecting} onOpen={openVoiceStage} onLeave={leaveVoice}/> : undefined;
   const pageLabel: Record<string, string> = { shop: 'Shop', quests: 'Quests', nitro: 'Nitro', discover: 'Discover', notifications: 'Notifications' };
   return <div className={styles.app}>
     <div className={styles.titlebar}>
@@ -617,15 +649,22 @@ export default function Workspace() {
       <div className={styles.navWrap + (mobileNav ? ' ' + styles.navOpen : '')}>
         {guild
           ? <ChannelSidebar guild={guild} channels={boot.channels} user={boot.user} activeId={channelId} onSelect={selectChannel}
-              onVoice={id => call(id)} onSettings={() => setSettings(true)} onManage={openDialog} muted={muted} deafened={deafened} onVoiceToggle={voiceToggle}/>
+              onVoice={id => call(id)} onSettings={() => setSettings(true)} onManage={openDialog} muted={muted} deafened={deafened}
+              onVoiceToggle={voiceToggle} voiceRoster={rosterUsers} voiceChannelId={voiceChannel} voiceDock={voiceDock}/>
           : <ConversationSidebar user={boot.user} dms={boot.dms} activePage={page} activeId={showChat ? channelId : null} onSelect={selectChannel}
-              onNavigate={navigate} onNewDM={() => openDialog('new-dm')} onSettings={() => setSettings(true)} onVoiceToggle={voiceToggle} muted={muted} deafened={deafened}/>}
+              onNavigate={navigate} onNewDM={() => openDialog('new-dm')} onSettings={() => setSettings(true)} onVoiceToggle={voiceToggle}
+              muted={muted} deafened={deafened} voiceDock={voiceDock}/>}
       </div>
       <section className={styles.stage}>
-      {showChat && channel && <ChatHeader channel={channel} title={title} relationship={getFriendshipStatus(boot, channel.type === 'dm' ? recipient?._id : undefined)} currentUserId={boot.user._id} onCall={video => call(channel._id, video)} onAction={headerAction} onSearch={setSearch}/>}
+      {showChat && channel && !showVoiceStage && !voiceLobby && <ChatHeader channel={channel} title={title} relationship={getFriendshipStatus(boot, channel.type === 'dm' ? recipient?._id : undefined)} currentUserId={boot.user._id} onCall={video => call(channel._id, video)} onAction={headerAction} onSearch={setSearch}/>}
       <div className={styles.stageBody}>
       <main className={styles.main}>
-        {showChat && channel ? <>
+        {voiceChannel && <div className={showVoiceStage ? styles.voiceStageFrame : styles.voiceStageHidden}>
+          <VoiceStage key={voiceChannel} voice={voice} currentUser={boot.user} users={allUsers} channelName={voiceName} visible={showVoiceStage}
+            onLeave={leaveVoice} onMinimize={() => setVoiceStageOpen(false)}/>
+        </div>}
+        {!showVoiceStage && (voiceLobby && channel ? <VoiceLobby name={channel.name} users={rosterUsers[channel._id] || []} onJoin={() => call(channel._id)}/>
+          : showChat && channel ? <>
           {channel.type === 'forum' ? <ForumView key={channel._id} channel={channel} currentUser={boot.user} socket={socket}
               focusedMessageId={focusedMessageId} onNavigateMessage={id => visit(channelPath(channel, id || undefined))}/> : <div className={styles.chatBody}>
             {loadingMessages && !messages.length ? <div className={styles.empty}>Loading messages…</div>
@@ -650,16 +689,16 @@ export default function Workspace() {
             </div>
           : page !== 'chat' ? <UtilityViews key={page + (page === 'pins' ? channelId : '')} page={page} channel={channel}
               onClose={() => visit(homePath())} onSelectChannel={selectChannel} onRefresh={refresh}/>
-          : <div className={styles.empty}>Select a channel to start chatting.</div>}
-        {voiceChannel && <div className={styles.voiceDock}><VoicePanel voice={voice} currentUser={boot.user} users={allUsers} channelName={voiceName}
-          onLeave={() => { voice.leave(); setVoiceChannel(null); }}/></div>}
+          : <div className={styles.empty}>Select a channel to start chatting.</div>)}
+
       </main>
       {search ? <SearchResults query={search} onClose={() => setSearch('')} onSelect={onSelectSearch}/>
-        : showChat && profile ? <ProfilePanel user={profile} relationship={getFriendshipStatus(boot, profile._id)} onClose={() => setProfile(null)} onAction={a => void profileAction(a)} mutualGuilds={boot.guilds.filter(g => g.memberIds?.includes(profile._id))}/>
-        : showChat && guild && members ? <MemberList guild={guild} onSelect={u => { setProfile(u); setMembers(false); }}/> : null}
+        : !showVoiceStage && showChat && profile ? <ProfilePanel user={profile} relationship={getFriendshipStatus(boot, profile._id)} onClose={() => setProfile(null)} onAction={a => void profileAction(a)} mutualGuilds={boot.guilds.filter(g => g.memberIds?.includes(profile._id))}/>
+        : !showVoiceStage && showChat && guild && members ? <MemberList guild={guild} onSelect={u => { setProfile(u); setMembers(false); }}/> : null}
       </div>
       </section>
     </div>
+    {voiceChannel && <VoiceAudio peers={voice.peers} deafened={voice.deafened}/>}
     <CallOverlay calls={calls} users={allUsers}/>
     {popover && <WorkspacePopover key={popover + (channelId || '')} kind={popover} channel={channel}
       onClose={() => setPopover(null)} onSelect={selectChannel} onRefresh={refresh}/>}
