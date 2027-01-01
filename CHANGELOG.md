@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Add shareable routes for direct messages, servers, channels, forum posts, messages, and utility pages.
+- Restore views on refresh and browser back/forward, including return-to links after sign-in.
+- Keep settings, pinned messages, notifications and search available as contextual overlays.
+- Add message permalinks with historical-message loading and focused highlighting.
+
 ## 0.3.0
 
 - Show friend, pending, blocked and self actions according to the current relationship in DM headers and profiles.

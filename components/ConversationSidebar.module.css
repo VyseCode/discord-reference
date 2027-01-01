@@ -1,5 +1,7 @@
 .sidebar{width:var(--dm-sidebar-width,303px);min-width:var(--dm-sidebar-width,303px);height:100%;display:flex;flex-direction:column;background:#141517;color:#94969d;position:relative;overflow:hidden}
 .sidebar button{font:inherit;border:0;color:inherit;cursor:pointer;background:none}
+.sidebar a{font:inherit;color:inherit;text-decoration:none;cursor:pointer}
+.sidebar a:focus-visible{outline:2px solid #7983f5;outline-offset:-2px}
 .scroll{overflow-y:auto;overflow-x:hidden;flex:1;min-height:0;padding:8px 8px 12px;scrollbar-width:thin;scrollbar-color:#303136 transparent}
 .sidebar .find{height:32px;width:100%;border-radius:8px;background:#232528;color:#e1e2e5;font-size:14px;font-weight:500;white-space:nowrap}
 .sidebar .find:hover{background:#303136}
@@ -34,3 +36,5 @@
 .controls .chevron{width:15px}.controls .chevron svg{width:13px;height:13px}
 .controls .off{color:#f23f43}
 @media(max-width:900px){.sidebar{--dm-sidebar-width:230px}}
+.nav a { text-decoration: none; }
+.sidebar .navItem.selected { background: #2b2d31; color: #f2f3f5; }

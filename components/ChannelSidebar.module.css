@@ -17,6 +17,8 @@
   background: transparent;
   cursor: pointer;
 }
+.sidebar a { color: inherit; font: inherit; text-decoration: none; cursor: pointer; }
+.sidebar a:focus-visible { outline: 2px solid #7983f5; outline-offset: -2px; }
 .sidebar button:focus-visible { outline: 2px solid #7983f5; outline-offset: -2px; }
 .header {
   flex: 0 0 50px;

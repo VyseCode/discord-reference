@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { ChevronDown, ChevronRight, Hash, Headphones, LogOut, Megaphone, MessagesSquare, Mic, MicOff, MoreHorizontal, Plus, Settings, Shield, UserPlus, Volume2, X } from 'lucide-react';
 import type { Channel, Guild, User } from '../lib/types';
+import { guildPath } from '../lib/navigation';
 import styles from './ChannelSidebar.module.css';
 
 type SidebarChannel = Omit<Channel, 'type'> & { type: Channel['type'] | 'category' | 'announcement' | 'forum'; parentId?: string | null };
@@ -62,10 +64,14 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
       : channel.type === 'announcement' ? <Megaphone size={20} />
       : channel.type === 'forum' ? <MessagesSquare size={20} /> : <Hash size={21} />;
     return <div key={channel._id} className={`${styles.channelRow} ${selected ? styles.selected : ''}`}>
-      <button className={styles.channelButton} onClick={() => channel.type === 'voice' ? onVoice(channel._id) : onSelect(channel._id)}
-        title={channel.name} aria-current={selected ? 'page' : undefined}>
+      <Link className={styles.channelButton} href={guildPath(guild._id, channel._id)} prefetch={false}
+        onNavigate={event => {
+          event.preventDefault();
+          onSelect(channel._id);
+          if (channel.type === 'voice') onVoice(channel._id);
+        }} title={channel.name} aria-current={selected ? 'page' : undefined}>
         {icon}<span>{channel.name}</span>
-      </button>
+      </Link>
       <button className={styles.channelMore} onClick={() => manage(`edit-channel:${channel._id}`)} title="Edit channel" aria-label={`Edit ${channel.name}`}><MoreHorizontal size={16} /></button>
     </div>;
   }

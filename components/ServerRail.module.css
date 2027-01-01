@@ -45,6 +45,7 @@
   cursor: pointer;
   transition: border-radius .16s ease, background-color .16s ease, color .16s ease;
 }
+.rail a { text-decoration: none; }
 .icon:hover, .selected { border-radius: 16px; }
 .icon:focus-visible { outline: 2px solid #fff; outline-offset: -3px; border-radius: 16px; }
 .icon img { width: 100%; height: 100%; object-fit: cover; }

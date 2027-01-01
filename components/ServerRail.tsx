@@ -1,6 +1,8 @@
 "use client";
 
 import type { Guild } from "../lib/types";
+import Link from "next/link";
+import { guildPath, homePath, utilityPath } from "../lib/navigation";
 import styles from "./ServerRail.module.css";
 
 type Props = {
@@ -35,21 +37,21 @@ export default function ServerRail({ guilds, activeGuildId, onSelect, onAdd, onD
       <div className={styles.scroll}>
         <div className={styles.item}>
           <span className={`${styles.marker} ${activeGuildId === null ? styles.activeMarker : ""}`} />
-          <button type="button" className={`${styles.icon} ${styles.home} ${activeGuildId === null ? styles.selected : ""}`} onClick={() => onSelect(null)} aria-label="Direct Messages" aria-current={activeGuildId === null ? "page" : undefined} title="Direct Messages"><HomeMark /></button>
+          <Link href={homePath()} prefetch={false} className={`${styles.icon} ${styles.home} ${activeGuildId === null ? styles.selected : ""}`} onNavigate={event => { event.preventDefault(); onSelect(null); }} aria-label="Direct Messages" aria-current={activeGuildId === null ? "page" : undefined} title="Direct Messages"><HomeMark /></Link>
         </div>
         <div className={styles.divider} />
         {guilds.map(guild => (
           <div className={styles.item} key={guild._id}>
             <span className={`${styles.marker} ${activeGuildId === guild._id ? styles.activeMarker : unreadCounts?.[guild._id] ? styles.unreadMarker : ""}`} />
-            <button type="button" className={`${styles.icon} ${activeGuildId === guild._id ? styles.selected : ""}`} onClick={() => onSelect(guild._id)} aria-label={guild.name} aria-current={activeGuildId === guild._id ? "page" : undefined} title={guild.name}>
+            <Link href={guildPath(guild._id)} prefetch={false} className={`${styles.icon} ${activeGuildId === guild._id ? styles.selected : ""}`} onNavigate={event => { event.preventDefault(); onSelect(guild._id); }} aria-label={guild.name} aria-current={activeGuildId === guild._id ? "page" : undefined} title={guild.name}>
               {guild.icon ? <img src={guild.icon} alt="" /> : <span>{initials(guild.name)}</span>}
-            </button>
+            </Link>
             {!!unreadCounts?.[guild._id] && <span className={styles.badge} aria-label={`${unreadCounts[guild._id]} unread messages`}>{unreadCounts[guild._id] > 99 ? "99+" : unreadCounts[guild._id]}</span>}
           </div>
         ))}
         {guilds.length > 0 && <div className={styles.divider} />}
         <div className={styles.item}><button type="button" className={`${styles.icon} ${styles.action}`} onClick={onAdd} aria-label="Add a Server" title="Add a Server"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-        <div className={styles.item}><button type="button" className={`${styles.icon} ${styles.action}`} onClick={onDiscover} aria-label="Discover Servers" title="Discover Servers"><Compass /></button></div>
+        <div className={styles.item}><Link href={utilityPath("discover")} prefetch={false} className={`${styles.icon} ${styles.action}`} onNavigate={event => { event.preventDefault(); onDiscover(); }} aria-label="Discover Servers" title="Discover Servers"><Compass /></Link></div>
       </div>
     </nav>
   );

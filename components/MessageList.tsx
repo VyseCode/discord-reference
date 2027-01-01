@@ -16,6 +16,10 @@ type Props = {
   onPin: (message: Message) => void;
   onLoadMore?: () => void;
   hasMore?: boolean;
+  focusedMessageId?: string | null;
+  onCopyLink?: (message: Message) => void;
+  hasNewer?: boolean;
+  onLoadNewer?: () => void;
 };
 
 const paths: Record<string, ReactNode> = {
@@ -25,6 +29,7 @@ const paths: Record<string, ReactNode> = {
   more: <><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></>,
   pin: <path d="m15 2 7 7-3 1-3 5 1 3-2 1-5-5-6 7 4-9-5-5 2-2 3 1 5-3z"/>,
   trash: <path d="M4 6h16v2H4zm4 3h8l-1 12H9zM9 3h6l1 2H8z"/>,
+  link: <path d="M10.6 13.4a1 1 0 0 0 1.4 0l3.4-3.4a2.8 2.8 0 0 0-4-4L9.5 8a1 1 0 0 1-1.4-1.4L10 4.7a4.8 4.8 0 0 1 6.8 6.8l-3.4 3.4a3 3 0 0 1-4.2 0 1 1 0 0 1 1.4-1.5Zm2.8-2.8a1 1 0 0 0-1.4 0L8.6 14a2.8 2.8 0 0 0 4 4l1.9-1.9a1 1 0 0 1 1.4 1.4L14 19.3a4.8 4.8 0 0 1-6.8-6.8l3.4-3.4a3 3 0 0 1 4.2 0 1 1 0 0 1-1.4 1.5Z"/>,
 };
 function Icon({ name }: { name: string }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">{paths[name]}</svg>;
@@ -58,10 +63,17 @@ function imageLinks(text: string): string[] {
   return (text.match(/https?:\/\/[^\s]+?\.(?:gif|png|jpe?g|webp)(?:\?[^\s]*)?(?=\s|$)/gi) || []).slice(0, 3);
 }
 
-export default function MessageList({ messages, currentUser, onUser, onReply, onEdit, onDelete, onReact, onPin, onLoadMore, hasMore }: Props) {
+export default function MessageList({ messages, currentUser, onUser, onReply, onEdit, onDelete, onReact, onPin, onLoadMore, hasMore, focusedMessageId, onCopyLink, hasNewer, onLoadNewer }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
-  const previous = useRef<{ first?: string; last?: string; height: number; top: number } | null>(null);
+  const previous = useRef<{ first?: string; last?: string; height: number; top: number; hasNewer?: boolean } | null>(null);
+  const handledFocus = useRef<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [open, setOpen] = useState<{ id: string; kind: "emoji" | "more"; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!highlightedId) return;
+    const timer = window.setTimeout(() => setHighlightedId(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedId]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(null); };
     window.addEventListener("keydown", onKey);
@@ -69,7 +81,7 @@ export default function MessageList({ messages, currentUser, onUser, onReply, on
   }, []);
   function openMenu(id: string, kind: "emoji" | "more", x: number, y: number) {
     const width = kind === "emoji" ? 200 : 175;
-    const height = kind === "emoji" ? 80 : 150;
+    const height = kind === "emoji" ? 80 : 205;
     setOpen({ id, kind, x: Math.max(4, Math.min(x - width, window.innerWidth - width - 4)),
       y: Math.max(4, y + height > window.innerHeight ? y - height - 36 : y) });
   }
@@ -78,11 +90,23 @@ export default function MessageList({ messages, currentUser, onUser, onReply, on
     if (!el) return;
     const first = messages[0]?._id, last = messages[messages.length - 1]?._id;
     const prev = previous.current;
-    if (!prev) el.scrollTop = el.scrollHeight;
+    if (!focusedMessageId) handledFocus.current = null;
+    const target = focusedMessageId && handledFocus.current !== focusedMessageId
+      ? document.getElementById('message-' + focusedMessageId) : null;
+    if (target && el.contains(target)) {
+      const targetRect = target.getBoundingClientRect();
+      const viewRect = el.getBoundingClientRect();
+      el.scrollTop += targetRect.top - viewRect.top - (el.clientHeight - targetRect.height) / 2;
+      handledFocus.current = focusedMessageId || null;
+      setHighlightedId(focusedMessageId || null);
+      target.querySelector<HTMLElement>('article')?.focus({ preventScroll: true });
+    } else if (focusedMessageId && handledFocus.current !== focusedMessageId) {
+      // The requested message can arrive after the initial empty render.
+    } else if (!prev) el.scrollTop = el.scrollHeight;
     else if (first !== prev.first && last === prev.last && prev.first) el.scrollTop = prev.top + el.scrollHeight - prev.height;
-    else if (last !== prev.last && (prev.height - prev.top - el.clientHeight < 140 || messages[messages.length - 1]?.authorId === currentUser._id)) el.scrollTop = el.scrollHeight;
-    previous.current = { first, last, height: el.scrollHeight, top: el.scrollTop };
-  }, [messages, currentUser._id]);
+    else if (!prev.hasNewer && last !== prev.last && (prev.height - prev.top - el.clientHeight < 140 || messages[messages.length - 1]?.authorId === currentUser._id)) el.scrollTop = el.scrollHeight;
+    previous.current = { first, last, height: el.scrollHeight, top: el.scrollTop, hasNewer };
+  }, [messages, currentUser._id, focusedMessageId, hasNewer]);
   const closeAnd = (fn: () => void) => { setOpen(null); fn(); };
   return <div ref={scroller} className={styles.scroller} onScroll={() => {
     if (scroller.current && previous.current) {
@@ -98,7 +122,7 @@ export default function MessageList({ messages, currentUser, onUser, onReply, on
       const user = message.author || (message.authorId === currentUser._id ? currentUser : undefined);
       return <div key={message._id} id={'message-' + message._id}>
         {prev && !sameDay && <div className={styles.divider}><span>{day(message.createdAt)}</span></div>}
-        <article tabIndex={0} className={`${styles.message} ${grouped ? styles.grouped : ""}`} onContextMenu={e => { e.preventDefault(); openMenu(message._id, "more", e.clientX, e.clientY); }}>
+        <article tabIndex={0} className={`${styles.message} ${grouped ? styles.grouped : ""} ${highlightedId === message._id ? styles.highlighted : ""}`} onContextMenu={e => { e.preventDefault(); openMenu(message._id, "more", e.clientX, e.clientY); }}>
           {!grouped && <div className={styles.avatarSlot}>{user && onUser
             ? <button className={styles.avatarButton} aria-label={'View profile for ' + nameOf(user)} onClick={() => onUser(user)}><Avatar user={user}/></button>
             : <Avatar user={user}/>}</div>}
@@ -126,6 +150,7 @@ export default function MessageList({ messages, currentUser, onUser, onReply, on
               {open.kind === "emoji" ? <div className={styles.emojiGrid}>{emojiChoices.map(emoji => <button key={emoji} onClick={() => closeAnd(() => onReact(message, emoji))}>{emoji}</button>)}</div> : <>
                 <button onClick={() => closeAnd(() => onReply(message))}><Icon name="reply"/> Reply</button>
                 <button onClick={() => closeAnd(() => onPin(message))}><Icon name="pin"/> {message.pinned ? "Unpin message" : "Pin message"}</button>
+                {onCopyLink && <button onClick={() => closeAnd(() => onCopyLink(message))}><Icon name="link"/> Copy Message Link</button>}
                 {message.authorId === currentUser._id && <><button onClick={() => closeAnd(() => onEdit(message))}><Icon name="edit"/> Edit message</button>
                 <button className={styles.danger} onClick={() => closeAnd(() => onDelete(message))}><Icon name="trash"/> Delete message</button></>}
               </>}
@@ -134,5 +159,6 @@ export default function MessageList({ messages, currentUser, onUser, onReply, on
         </article>
       </div>;
     })}
+    {hasNewer && onLoadNewer && <button className={`${styles.load} ${styles.loadNewer}`} onClick={onLoadNewer}>Load newer messages</button>}
   </div>;
 }

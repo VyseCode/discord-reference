@@ -27,3 +27,15 @@
 .composer { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-top: 1px solid #303238; }
 .composer input { flex: 1; min-width: 0; }
 .error { color: #f28b8c; }
+.card { text-decoration: none; }
+.card:focus-visible { outline: 2px solid #7983ff; outline-offset: 2px; }
+.focused { animation: forumFocus 2.6s ease-out forwards; }
+@keyframes forumFocus {
+  0%, 55% { border-color: #c99431; box-shadow: inset 3px 0 #f0b232; }
+  100% { border-color: #303238; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focused { animation: none; border-color: #c99431; }
+}
+.timeLink { color: #a4a8b0; text-decoration: none; }
+.timeLink:hover { text-decoration: underline; }

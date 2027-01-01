@@ -106,3 +106,16 @@
 .avatarButton { display: block; border-radius: 50%; line-height: 0; }
 .authorLink { color: #f2f3f5; font-weight: 500; }
 .authorLink:hover { text-decoration: underline; }
+.message.highlighted {
+  background: #f0b23222;
+  box-shadow: inset 3px 0 #f0b232;
+  animation: messageHighlight 2.6s ease-out forwards;
+}
+@keyframes messageHighlight {
+  0%, 55% { background: #f0b23222; box-shadow: inset 3px 0 #f0b232; }
+  100% { background: transparent; box-shadow: inset 3px 0 transparent; }
+}
+.loadNewer { margin: 16px auto 0; }
+@media (prefers-reduced-motion: reduce) {
+  .message.highlighted { animation: none; }
+}

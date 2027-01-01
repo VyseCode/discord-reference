@@ -176,12 +176,64 @@ export async function handle(request: Request, path: string[]): Promise<Response
       const parsedLimit = Number(params.get("limit") || 50);
       const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(100, Math.floor(parsedLimit))) : 50;
       const before = params.get("before");
+      if (["before", "after", "around"].filter(key => params.has(key)).length > 1) fail("Use only one message cursor");
       const hidden = channel.type === "group" ? await blockedAuthors(userId) : [];
       const filter: any = { channelId, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) };
+      if (params.has("around")) {
+        const around = params.get("around") || "";
+        checkId(around);
+        // A deep link must never reveal the existence of a message in another
+        // channel or one hidden from this viewer.
+        const anchor: any = await Message.findOne({ ...filter, _id: around }).lean();
+        if (!anchor) fail("Message not found", 404);
+        const olderFilter = { ...filter, $or: [
+          { createdAt: { $lt: anchor.createdAt } },
+          { createdAt: anchor.createdAt, _id: { $lt: anchor._id } },
+        ] };
+        const newerFilter = { ...filter, $or: [
+          { createdAt: { $gt: anchor.createdAt } },
+          { createdAt: anchor.createdAt, _id: { $gt: anchor._id } },
+        ] };
+        // Fetch at most limit entries per side. This provides an extra row
+        // for the cursor flags and fills the page even near either end.
+        const [older, newer] = await Promise.all([
+          Message.find(olderFilter).sort({ createdAt: -1, _id: -1 }).limit(limit).lean(),
+          Message.find(newerFilter).sort({ createdAt: 1, _id: 1 }).limit(limit).lean(),
+        ]);
+        let olderCount = Math.min(Math.floor((limit - 1) / 2), older.length);
+        let newerCount = Math.min(limit - 1 - Math.floor((limit - 1) / 2), newer.length);
+        let spare = limit - 1 - olderCount - newerCount;
+        const extraOlder = Math.min(spare, older.length - olderCount);
+        olderCount += extraOlder;
+        spare -= extraOlder;
+        newerCount += Math.min(spare, newer.length - newerCount);
+        const rows = [...older.slice(0, olderCount).reverse(), anchor, ...newer.slice(0, newerCount)];
+        return json({
+          messages: await hydrate(rows, userId, hidden),
+          hasMore: older.length > olderCount,
+          hasNewer: newer.length > newerCount,
+        });
+      }
+      if (params.has("after")) {
+        const after = params.get("after") || "";
+        checkId(after);
+        const anchor: any = await Message.findOne({ ...filter, _id: after }).select("createdAt").lean();
+        if (!anchor) fail("Cursor message not found", 404);
+        const rows = await Message.find({ ...filter, $or: [
+          { createdAt: { $gt: anchor.createdAt } },
+          { createdAt: anchor.createdAt, _id: { $gt: anchor._id } },
+        ] }).sort({ createdAt: 1, _id: 1 }).limit(limit + 1).lean();
+        return json({
+          messages: await hydrate(rows.slice(0, limit), userId, hidden),
+          // The cursor itself is visible and precedes this page.
+          hasMore: true,
+          hasNewer: rows.length > limit,
+        });
+      }
       if (before) {
         let anchor: any;
         if (validId(before)) {
-          anchor = await Message.findOne({ _id: before, channelId }).select("createdAt").lean();
+          anchor = await Message.findOne({ ...filter, _id: before }).select("createdAt").lean();
           if (!anchor) fail("Cursor message not found", 404);
         } else {
           const date = new Date(before);
