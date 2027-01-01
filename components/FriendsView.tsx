@@ -28,7 +28,7 @@ export function FriendsView({ friends, incoming, outgoing, blocked, onRefresh, o
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ id: string; action: 'remove' | 'block'; name: string } | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; action: 'remove' | 'block' | 'reject'; name: string } | null>(null);
   const pendingCount = incoming.length + outgoing.length;
   const rows = useMemo(() => {
     const list = tab === 'online'
@@ -121,7 +121,7 @@ export function FriendsView({ friends, incoming, outgoing, blocked, onRefresh, o
                           <button className={styles.icon} title="More" aria-label={'More actions for ' + name} aria-expanded={menu === r._id} onClick={() => setMenu(menu === r._id ? null : r._id)}><Ellipsis size={21} /></button>
                           {menu === r._id && <div className={styles.menu}>
                             {kind === 'friend' && <button onClick={() => { setMenu(null); setConfirm({ id: r._id, action: 'block', name }); }}>Block</button>}
-                            <button onClick={() => { setMenu(null); setConfirm({ id: r._id, action: 'remove', name }); }}>{kind === 'friend' ? 'Remove Friend' : 'Cancel Request'}</button>
+                            <button onClick={() => { setMenu(null); setConfirm({ id: r._id, action: kind === 'incoming' ? 'reject' : 'remove', name }); }}>{kind === 'friend' ? 'Remove Friend' : kind === 'incoming' ? 'Reject Request' : 'Cancel Request'}</button>
                             <button onClick={() => setMenu(null)}>Close</button>
                           </div>}
                         </div>}
@@ -140,7 +140,7 @@ export function FriendsView({ friends, incoming, outgoing, blocked, onRefresh, o
       </div>
       {confirm && <div className={styles.backdrop} onClick={() => setConfirm(null)}>
         <div className={styles.dialog} role="dialog" aria-modal="true" aria-label="Confirm action" onClick={e => e.stopPropagation()}>
-          <h2>{confirm.action === 'block' ? 'Block' : 'Remove'} {confirm.name}?</h2>
+          <h2>{confirm.action === 'block' ? 'Block' : confirm.action === 'reject' ? 'Reject request from' : 'Remove'} {confirm.name}?</h2>
           <p>{confirm.action === 'block' ? 'This will block this user and remove them from your friends.' : 'This will remove the relationship or request.'}</p>
           <div><button onClick={() => setConfirm(null)}>Cancel</button><button className={styles.danger} disabled={busy} onClick={() => {
             const current = confirm; setConfirm(null);

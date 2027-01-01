@@ -5,6 +5,7 @@ import { publicUser } from "../auth";
 import { connectDB } from "../db";
 import { fail, json, readJson, requireUser } from "../http";
 import { publishRealtime } from "../realtime-publish";
+import { blockedAuthors, viewersBlockingAuthor } from "../blocked-users";
 import { requireChannelAccess } from "./guilds";
 import { isGuildTimedOut } from "./moderation";
 
@@ -21,15 +22,16 @@ function messageContent(value: unknown): string {
 }
 
 // Hydrate in batches so a page costs a fixed number of database queries.
-async function hydrate(documents: any[], viewerId: string) {
+async function hydrate(documents: any[], viewerId: string, hiddenAuthors: string[] = []) {
   if (!documents.length) return [];
   const ids = documents.map(m => new Types.ObjectId(String(m._id)));
   const replies: any[] = await Message.find({
     _id: { $in: documents.filter(m => m.replyToId).map(m => m.replyToId) },
+    ...(hiddenAuthors.length ? { authorId: { $nin: hiddenAuthors } } : {}),
   }).select("content authorId channelId").lean() as any[];
   const authorIds = [...new Set([...documents, ...replies].map(m => String(m.authorId)))];
   const [authors, reactions] = await Promise.all([
-    User.find({ _id: { $in: authorIds } }).select("username displayName avatar status bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner").lean(),
+    User.find({ _id: { $in: authorIds } }).select("username displayName avatar banner status bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner").lean(),
     Reaction.aggregate([
       { $match: { messageId: { $in: ids } } },
       { $group: {
@@ -129,6 +131,10 @@ async function notifyRecipients(channel: any, message: any, senderId: string) {
       }));
     }
   }
+  if (channel.type === "group" && recipients.size) {
+    const hidden = await viewersBlockingAuthor(senderId, [...recipients.keys()]);
+    for (const id of hidden) recipients.delete(id);
+  }
   if (recipients.size) {
     await Notification.insertMany([...recipients].map(([userId, type]) => ({
       userId, channelId: message.channelId, messageId: message._id, type, read: false,
@@ -155,9 +161,10 @@ export async function handle(request: Request, path: string[]): Promise<Response
   if (pinsRoute) {
     const channelId = path[1];
     checkId(channelId);
-    await requireChannelAccess(channelId, userId, "read_history");
-    const rows = await Message.find({ channelId, pinned: true }).sort({ createdAt: -1, _id: -1 }).limit(100).lean();
-    return json({ messages: await hydrate(rows, userId) });
+    const channel = await requireChannelAccess(channelId, userId, "read_history");
+    const hidden = channel.type === "group" ? await blockedAuthors(userId) : [];
+    const rows = await Message.find({ channelId, pinned: true, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) }).sort({ createdAt: -1, _id: -1 }).limit(100).lean();
+    return json({ messages: await hydrate(rows, userId, hidden) });
   }
 
   if (listRoute) {
@@ -169,7 +176,8 @@ export async function handle(request: Request, path: string[]): Promise<Response
       const parsedLimit = Number(params.get("limit") || 50);
       const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(100, Math.floor(parsedLimit))) : 50;
       const before = params.get("before");
-      const filter: any = { channelId };
+      const hidden = channel.type === "group" ? await blockedAuthors(userId) : [];
+      const filter: any = { channelId, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) };
       if (before) {
         let anchor: any;
         if (validId(before)) {
@@ -189,7 +197,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
       }
       const rows = await Message.find(filter).sort({ createdAt: -1, _id: -1 }).limit(limit + 1).lean();
       const hasMore = rows.length > limit;
-      const messages = await hydrate(rows.slice(0, limit).reverse(), userId);
+      const messages = await hydrate(rows.slice(0, limit).reverse(), userId, hidden);
       return json({ messages, hasMore });
     }
     if (channel.type === "category") fail("Cannot send messages to a category", 400);
@@ -208,7 +216,8 @@ export async function handle(request: Request, path: string[]): Promise<Response
     const replyToId = body.replyToId || body.replyTo || null;
     if (replyToId) {
       if (typeof replyToId !== "string" || !validId(replyToId)) fail("Invalid reply");
-      if (!await Message.exists({ _id: replyToId, channelId })) fail("Reply target not found", 404);
+      const hidden = channel.type === "group" ? await blockedAuthors(userId) : [];
+      if (!await Message.exists({ _id: replyToId, channelId, ...(hidden.length ? { authorId: { $nin: hidden } } : {}) })) fail("Reply target not found", 404);
     }
     const doc = await Message.create({ channelId, authorId: userId, content, attachments, replyToId });
     const message = await hydrateOne(doc, userId);
@@ -225,6 +234,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
   if (!doc) fail("Message not found", 404);
   const channelId = String(doc.channelId);
   const channel = await requireChannelAccess(channelId, userId);
+  if (channel.type === "group" && (await blockedAuthors(userId)).includes(String(doc.authorId))) fail("Message not found", 404);
 
   if (path.length === 3 && path[2] === "reactions") {
     await requireChannelAccess(channelId, userId, "add_reactions");
@@ -266,6 +276,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
     return json({ ok: true });
   }
   if (String(doc.authorId) !== userId) fail("Only the author can edit this message", 403);
+  await requireChannelAccess(channelId, userId, "send_messages");
   const body = await readJson(request);
   const content = messageContent(body.content);
   if (!content.trim() && !doc.attachments?.length) fail("Message cannot be empty");

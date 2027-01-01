@@ -8,6 +8,7 @@ import UserBadge from "./UserBadge";
 type Props = {
   messages: Message[];
   currentUser: User;
+  onUser?: (user: User) => void;
   onReply: (message: Message) => void;
   onEdit: (message: Message) => void;
   onDelete: (message: Message) => void;
@@ -57,7 +58,7 @@ function imageLinks(text: string): string[] {
   return (text.match(/https?:\/\/[^\s]+?\.(?:gif|png|jpe?g|webp)(?:\?[^\s]*)?(?=\s|$)/gi) || []).slice(0, 3);
 }
 
-export default function MessageList({ messages, currentUser, onReply, onEdit, onDelete, onReact, onPin, onLoadMore, hasMore }: Props) {
+export default function MessageList({ messages, currentUser, onUser, onReply, onEdit, onDelete, onReact, onPin, onLoadMore, hasMore }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const previous = useRef<{ first?: string; last?: string; height: number; top: number } | null>(null);
   const [open, setOpen] = useState<{ id: string; kind: "emoji" | "more"; x: number; y: number } | null>(null);
@@ -98,13 +99,17 @@ export default function MessageList({ messages, currentUser, onReply, onEdit, on
       return <div key={message._id} id={'message-' + message._id}>
         {prev && !sameDay && <div className={styles.divider}><span>{day(message.createdAt)}</span></div>}
         <article tabIndex={0} className={`${styles.message} ${grouped ? styles.grouped : ""}`} onContextMenu={e => { e.preventDefault(); openMenu(message._id, "more", e.clientX, e.clientY); }}>
-          {!grouped && <div className={styles.avatarSlot}><Avatar user={user}/></div>}
+          {!grouped && <div className={styles.avatarSlot}>{user && onUser
+            ? <button className={styles.avatarButton} aria-label={'View profile for ' + nameOf(user)} onClick={() => onUser(user)}><Avatar user={user}/></button>
+            : <Avatar user={user}/>}</div>}
           <div className={styles.body}>
             {(message.replyTo || message.replyToId) && <div className={styles.replyPreview}>
               <span className={styles.replyLine}/>{message.replyTo?.author?.avatar ? <img className={styles.miniAvatar} src={message.replyTo.author.avatar} alt=""/> : <span className={styles.miniAvatar}>{nameOf(message.replyTo?.author).slice(0, 1)}</span>}
               <b>{nameOf(message.replyTo?.author)}</b><span>{message.replyTo?.content || "Original message unavailable"}</span>
             </div>}
-            {!grouped && <div className={styles.meta}><span className={styles.author}>{nameOf(user)}</span><UserBadge user={user}/><time dateTime={message.createdAt}>{stamp(message.createdAt)}</time>{message.pinned && <span className={styles.pinned} title="Pinned message"><Icon name="pin"/></span>}</div>}
+            {!grouped && <div className={styles.meta}>{user && onUser
+              ? <button className={styles.authorLink} onClick={() => onUser(user)}>{nameOf(user)}</button>
+              : <span className={styles.author}>{nameOf(user)}</span>}<UserBadge user={user}/><time dateTime={message.createdAt}>{stamp(message.createdAt)}</time>{message.pinned && <span className={styles.pinned} title="Pinned message"><Icon name="pin"/></span>}</div>}
             <div className={styles.content}>{richText(message.content || "")}{message.editedAt && <span className={styles.edited}> (edited)</span>}</div>
             {imageLinks(message.content || "").map(url => <a key={url} href={url} target="_blank" rel="noreferrer" className={styles.attachment}><img loading="lazy" src={url} alt="Image preview" className={styles.previewImage}/></a>)}
             {!!message.attachments?.length && <div className={styles.attachments}>{message.attachments.map((a, i) => /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(a.url) ? <img key={i} src={a.url} alt={a.name} className={styles.previewImage}/> : safeUrl(a.url) && <a key={i} href={a.url} target="_blank" rel="noreferrer" className={styles.attachment}>

@@ -33,10 +33,23 @@ export default function ActionDialogs(props: ActionDialogsProps) {
   return <DialogBody key={props.action + ':' + (props.guild?._id || '') + ':' + (props.channel?._id || '')} {...props} kind={action} />;
 }
 
-function DialogBody({ kind, guild, channel, onClose, onDone }: ActionDialogsProps & { kind: string }) {
+type CreatableChannelType = 'text' | 'voice' | 'category' | 'announcement' | 'forum';
+const channelKinds: { type: CreatableChannelType; label: string; icon: string; description: string }[] = [
+  { type: 'text', label: 'Text', icon: '#', description: 'Send messages and share media' },
+  { type: 'voice', label: 'Voice', icon: '◖))', description: 'Talk and share video live' },
+  { type: 'announcement', label: 'Announcement', icon: '📣', description: 'Share important updates' },
+  { type: 'forum', label: 'Forum', icon: '▤', description: 'Organize discussions into posts' },
+  { type: 'category', label: 'Category', icon: '▱', description: 'Group related channels' },
+];
+function DialogBody({ kind, action, guild, channel, onClose, onDone }: ActionDialogsProps & { kind: string }) {
   const [name, setName] = useState(kind === 'settings' ? guild?.name || '' : kind === 'edit-channel' ? channel?.name || '' : '');
   const [topic, setTopic] = useState(kind === 'edit-channel' ? channel?.topic || '' : '');
-  const [channelType, setChannelType] = useState<'text' | 'voice'>(kind === 'create-voice-channel' || (channel?.type === 'voice' && kind === 'edit-channel') ? 'voice' : 'text');
+  const requestedType = action?.split(':')[1];
+  const parentId = action?.split(':')[2] || undefined;
+  const [channelType, setChannelType] = useState<CreatableChannelType>(() => {
+    if (kind === 'create-voice-channel') return 'voice';
+    return channelKinds.find(c => c.type === requestedType)?.type || 'text';
+  });
   const [code, setCode] = useState('');
   const [invite, setInvite] = useState('');
   const [error, setError] = useState('');
@@ -131,7 +144,7 @@ function DialogBody({ kind, guild, channel, onClose, onDone }: ActionDialogsProp
         const joined = 'guild' in result ? result.guild : result;
         await onDone({ guildId: joined._id });
       } else if ((kind === 'create-channel' || kind === 'create-voice-channel') && guild) {
-        const result = await api<{ channel: Channel } | Channel>('/guilds/' + guild._id + '/channels', { method: 'POST', body: JSON.stringify({ name: name.trim(), type: channelType, topic: topic.trim() }) });
+        const result = await api<{ channel: Channel } | Channel>('/guilds/' + guild._id + '/channels', { method: 'POST', body: JSON.stringify({ name: name.trim(), type: channelType, topic: topic.trim(), ...(parentId && channelType !== 'category' ? { parentId } : {}) }) });
         const created = 'channel' in result ? result.channel : result;
         await onDone({ channelId: created._id, guildId: guild._id });
       } else if (kind === 'edit-channel' && guild && channel) {
@@ -155,7 +168,7 @@ function DialogBody({ kind, guild, channel, onClose, onDone }: ActionDialogsProp
   const permissionGroups = [
     ['General', ['view_channel', 'manage_channels', 'manage_guild', 'manage_roles', 'create_invites', 'administrator']],
     ['Text', ['send_messages', 'read_history', 'add_reactions', 'manage_messages', 'mention_everyone']],
-    ['Voice and members', ['connect', 'speak', 'mute_members', 'deafen_members', 'move_members', 'kick_members', 'ban_members']]
+    ['Voice and members', ['connect', 'speak', 'mute_members', 'deafen_members', 'move_members', 'kick_members', 'ban_members', 'moderate_members', 'view_audit_log']]
   ] as const;
 
   function editRole(role: Role) {
@@ -297,9 +310,9 @@ function DialogBody({ kind, guild, channel, onClose, onDone }: ActionDialogsProp
           <label className={styles.publicToggle}><span><strong>Public discovery</strong><small>Allow people to find this server in discovery.</small></span><input type="checkbox" checked={isPublic} onChange={e => setIsPublic(e.target.checked)} /></label>
         </>}
         {(kind === 'create-channel' || kind === 'create-voice-channel') && <fieldset className={styles.choices}><legend>Channel type</legend>
-          {(['text', 'voice'] as const).map(type => <label key={type} className={channelType === type ? styles.activeChoice : ''}>
-            <span className={styles.typeIcon}>{type === 'text' ? '#' : '◖))'}</span>
-            <span><strong>{type === 'text' ? 'Text' : 'Voice'}</strong><small>{type === 'text' ? 'Send messages and share media' : 'Talk and share video live'}</small></span>
+          {channelKinds.filter(c => !parentId || c.type !== 'category').map(({type, label, icon, description}) => <label key={type} className={channelType === type ? styles.activeChoice : ''}>
+            <span className={styles.typeIcon}>{icon}</span>
+            <span><strong>{label}</strong><small>{description}</small></span>
             <input type="radio" name="channelType" checked={channelType === type} onChange={() => setChannelType(type)} />
           </label>)}
         </fieldset>}
@@ -325,7 +338,7 @@ function DialogBody({ kind, guild, channel, onClose, onDone }: ActionDialogsProp
   const submitLabel = kind === 'create-guild' ? 'Create server' : kind === 'join-guild' ? 'Join server' : (kind === 'create-channel' || kind === 'create-voice-channel') ? 'Create channel' : kind === 'invite' ? invite ? 'Done' : 'Generate invite' : kind === 'leave' ? 'Leave server' : kind === 'settings' && section === 'roles' ? selectedRole ? 'Save role' : 'Create role' : 'Save changes';
   return <div className={styles.backdrop} onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
     <div className={styles.panel} role="dialog" aria-modal="true" aria-labelledby="action-dialog-title" ref={panel}>
-      <div className={styles.heading}><h2 id="action-dialog-title">{titles[kind]}</h2><button type="button" className={styles.close} aria-label="Close dialog" onClick={onClose}>×</button></div>
+      <div className={styles.heading}><h2 id="action-dialog-title">{kind === 'create-channel' && channelType === 'category' ? 'Create category' : titles[kind]}</h2><button type="button" className={styles.close} aria-label="Close dialog" onClick={onClose}>×</button></div>
       <form onSubmit={e => {
         if (kind === 'settings' && section === 'roles') {
           e.preventDefault();

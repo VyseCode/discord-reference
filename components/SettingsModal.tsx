@@ -51,12 +51,14 @@ export default function SettingsModal({ user, onClose, onUpdated, onAccount, acc
   const streamRef = useRef<MediaStream | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
   const frameRef = useRef(0);
+  const testGeneration = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
   function stopTest() {
+    testGeneration.current++;
     cancelAnimationFrame(frameRef.current);
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
@@ -66,13 +68,20 @@ export default function SettingsModal({ user, onClose, onUpdated, onAccount, acc
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); closeRef.current(); } };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); closeRef.current(); return; }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const items = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]):not([hidden]), select:not([disabled]), textarea:not([disabled]), a[href]')).filter(el => el.getClientRects().length > 0);
+      if (!items.length) return;
+      if (e.shiftKey && (document.activeElement === items[0] || document.activeElement === dialogRef.current)) { e.preventDefault(); items[items.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === items[items.length - 1]) { e.preventDefault(); items[0].focus(); }
+    };
     document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("keydown", key); previous?.focus(); cancelAnimationFrame(frameRef.current); streamRef.current?.getTracks().forEach(t => t.stop()); if (contextRef.current) void contextRef.current.close().catch(() => {}); };
+    return () => { testGeneration.current++; document.removeEventListener("keydown", key); previous?.focus(); cancelAnimationFrame(frameRef.current); streamRef.current?.getTracks().forEach(t => t.stop()); if (contextRef.current) void contextRef.current.close().catch(() => {}); };
   }, []);
   useEffect(() => {
     if (tab === "voice") void navigator.mediaDevices?.enumerateDevices().then(setDevices).catch(() => {});
-    else if (streamRef.current) stopTest();
+    else stopTest();
   // Stop the microphone when leaving the voice settings.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
@@ -89,7 +98,7 @@ export default function SettingsModal({ user, onClose, onUpdated, onAccount, acc
   async function savePrefs() {
     const result = await patch("/settings/preferences", prefs);
     setSavedPrefs(prefs);
-    localStorage.setItem("discord-voice-settings", JSON.stringify(prefs));
+    try { localStorage.setItem("discord-voice-settings", JSON.stringify(prefs)); } catch { /* Settings are still saved on the server. */ }
     document.documentElement.dataset.theme = prefs.theme;
     document.documentElement.dataset.compact = String(prefs.compact);
     document.documentElement.dataset.reducedMotion = String(prefs.reducedMotion);
@@ -109,7 +118,9 @@ export default function SettingsModal({ user, onClose, onUpdated, onAccount, acc
     if (testing) { stopTest(); return; }
     await run(async () => {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone access requires HTTPS or localhost.");
+      const generation = ++testGeneration.current;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: prefs.inputDeviceId && prefs.inputDeviceId !== "default" ? { deviceId: { exact: prefs.inputDeviceId } } : true });
+      if (generation !== testGeneration.current) { stream.getTracks().forEach(track => track.stop()); return; }
       streamRef.current = stream;
       const context = new AudioContext(); contextRef.current = context;
       const analyser = context.createAnalyser(); analyser.fftSize = 256;

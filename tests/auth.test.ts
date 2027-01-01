@@ -57,9 +57,13 @@ test('password hashing verifies the correct password only', async () => {
 });
 
 test('public profiles do not expose credentials or email', () => {
-  const profile = publicUser({ _id: id, username: 'alex', email: 'private@example.test', passwordHash: 'secret' });
+  const profile = publicUser({ _id: id, username: 'alex', email: 'private@example.test', passwordHash: 'secret',
+    banner: 'https://example.test/banner.png', settings: { privatePreference: true, rewards: { equippedBadge: 'spark-badge' } } });
   assert.equal(profile._id, id);
   assert.equal(profile.displayName, 'alex');
   assert.equal('passwordHash' in profile, false);
   assert.equal('email' in profile, false);
+  assert.equal(profile.banner, 'https://example.test/banner.png');
+  assert.equal(profile.rewardBadge, 'spark-badge');
+  assert.equal('settings' in profile, false);
 });

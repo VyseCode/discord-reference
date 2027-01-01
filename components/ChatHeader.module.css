@@ -52,6 +52,8 @@
   cursor: pointer;
 }
 .iconButton:hover, .iconButton:focus-visible { color: #f2f3f5; }
+.pending { display: grid; place-items: center; padding: 3px; color: #949ba4; }
+.heading:where(span) { cursor: default; }
 .search {
   display: flex;
   align-items: center;

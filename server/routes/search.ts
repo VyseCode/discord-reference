@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { Channel, Guild, Message, Role } from "../../models";
 import { canAccessChannel } from "./guilds";
 import { publicUser } from "../auth";
+import { blockedAuthors } from "../blocked-users";
 import { fail, json, requireUser } from "../http";
 
 /** Search only messages in channels the signed-in user can access. */
@@ -49,11 +50,19 @@ export async function handle(request: Request, path: string[]): Promise<Response
     channelId: { $in: channels.map(c => c._id) },
     $text: { $search: q },
   };
+  const groups = channels.filter(c => c.type === "group").map(c => c._id);
+  if (groups.length) {
+    const hidden = await blockedAuthors(String(user._id));
+    if (hidden.length) filter.$or = [
+      { channelId: { $nin: groups } },
+      { channelId: { $in: groups }, authorId: { $nin: hidden } },
+    ];
+  }
   if (before) filter._id = { $lt: new Types.ObjectId(before) };
   const rows = await Message.find(filter)
     .sort({ _id: -1 })
     .limit(limit + 1)
-    .populate({ path: "authorId", select: "username displayName avatar status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner" })
+    .populate({ path: "authorId", select: "username displayName avatar banner status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner" })
     .lean();
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);

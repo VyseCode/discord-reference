@@ -5,8 +5,8 @@ import { requireUser, json } from '../http';
 // Profiles sent to other members must never contain credentials or email addresses.
 function publicProfile(user: any) {
   if (!user) return undefined;
-  const { _id, username, displayName, avatar, status, customStatus, bio, createdAt } = user;
-  return { _id: String(_id), username, displayName, avatar, status: status === 'invisible' ? 'offline' : status, customStatus, bio, createdAt,
+  const { _id, username, displayName, avatar, banner, status, customStatus, bio, createdAt } = user;
+  return { _id: String(_id), username, displayName, avatar, banner, status: status === 'invisible' ? 'offline' : status, customStatus, bio, createdAt,
     rewardBadge: user.settings?.rewards?.equippedBadge, rewardBanner: user.settings?.rewards?.equippedBanner };
 }
 
@@ -85,7 +85,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
     for (const recipient of dm.recipientIds ?? []) if (id(recipient) !== userId) profileIds.add(id(recipient));
   }
   const profiles = await User.find({ _id: { $in: [...profileIds] } })
-    .select('username displayName avatar status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner').lean();
+    .select('username displayName avatar banner status customStatus bio createdAt settings.rewards.equippedBadge settings.rewards.equippedBanner').lean();
   const byId = new Map<string, ReturnType<typeof publicProfile>>(
     profiles.map((profile: any) => [id(profile), publicProfile(profile)]),
   );
