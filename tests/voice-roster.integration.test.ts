@@ -98,6 +98,8 @@ test('voice roster respects guild and channel access and tracks live membership'
     let privateLeak = false;
     const onRoster = (v: any) => { if (v.channelId === privateId) privateLeak = true; };
     sockets[1].on('voice:roster', onRoster);
+    // Friendship does not disclose voice activity in a private channel.
+    await Relationship.create({ userId: owner._id, recipientId: observer._id, type: 'friend' });
     const privateUpdate = event(sockets[0], 'voice:roster');
     assert.equal((await ack(sockets[0], 'voice:join', { channelId: privateId })).ok, true);
     const priv = await privateUpdate;
@@ -107,6 +109,8 @@ test('voice roster respects guild and channel access and tracks live membership'
     assert.equal(priv.peers[0].user.passwordHash, undefined);
     await sleep(150);
     assert.equal(privateLeak, false);
+    assert.deepEqual(await ack(sockets[2], 'voice:activity', {}), { ok: true, activities: {} });
+    await Relationship.deleteOne({ userId: owner._id, recipientId: observer._id, type: 'friend' });
     sockets[1].off('voice:roster', onRoster);
     const nonFriendActivity = event(sockets[1], 'presence:update');
     const joined = event(sockets[1], 'voice:roster');
@@ -150,6 +154,9 @@ test('voice roster respects guild and channel access and tracks live membership'
     sockets[2].disconnect();
     const reconnected = event(sockets[2], 'connect');
     sockets[2].connect(); await reconnected;
+    const snapshot = await ack(sockets[2], 'voice:activity', {});
+    assert.deepEqual(snapshot, { ok: true, activities: { [String(owner._id)]: visibleActivity.activity } });
+    assert.deepEqual(await ack(sockets[1], 'voice:activity', {}), { ok: true, activities: {} });
     const reconnectWatch = await ack(sockets[2], 'voice:watch', { guildId });
     assert.equal(reconnectWatch.channels[generalId][0].userId, String(owner._id));
     const left = event(sockets[1], 'voice:roster');

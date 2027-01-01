@@ -30,6 +30,7 @@ import VoiceAudio from './VoiceAudio';
 import VoiceConnectionDock from './VoiceConnectionDock';
 import VoiceLobby from './VoiceLobby';
 import { useVoiceRoster } from '../lib/useVoiceRoster';
+import { useFriendVoiceActivity } from '../lib/useFriendVoiceActivity';
 import CallOverlay, { useCalls } from './CallOverlay';
 import ModerationPanel from './ModerationPanel';
 import ForumView from './ForumView';
@@ -146,7 +147,41 @@ export default function Workspace() {
   const socialBusy = useRef(false);
   const voice = useVoice({ socket, channelId: voiceChannel, videoOnJoin,
     initialMuted: previewMuted, initialDeafened: previewDeafened });
-  const voiceRoster = useVoiceRoster(socket, guildId);
+  const serverVoiceRoster = useVoiceRoster(socket, guildId);
+  const friendVoiceActivity = useFriendVoiceActivity(socket);
+  const voiceRoster = useMemo(() => {
+    const joinedChannel = boot?.channels.find(c => c._id === voiceChannel && c.guildId === guildId && c.type === 'voice');
+    if (!voice.connected || !boot || !joinedChannel) return serverVoiceRoster;
+
+    const members = serverVoiceRoster[joinedChannel._id] || [];
+    const localMember = {
+      socketId: socket?.id || 'local',
+      userId: boot.user._id,
+      user: boot.user,
+      muted: voice.muted,
+      deafened: voice.deafened,
+      video: voice.video,
+      screenSharing: voice.screenSharing,
+    };
+    const knownPeerIds = new Set(members.map(member => member.userId));
+    const missingPeers = voice.peers.flatMap(peer => peer.userId && !knownPeerIds.has(peer.userId) && peer.userId !== boot.user._id
+      ? [{ socketId: peer.socketId, userId: peer.userId, user: peer.user, muted: !!peer.muted,
+          deafened: !!peer.deafened, video: !!peer.video, screenSharing: !!peer.screenSharing }]
+      : []);
+    return { ...serverVoiceRoster, [joinedChannel._id]: [
+      ...members.filter(member => member.userId !== boot.user._id), ...missingPeers, localMember,
+    ] };
+  }, [serverVoiceRoster, voice, voiceChannel, boot, guildId, socket?.id]);
+
+  function withVoiceActivity(user: User): User;
+  function withVoiceActivity(user: User | undefined): User | undefined;
+  function withVoiceActivity(user: User | undefined): User | undefined {
+    if (!user) return undefined;
+    const activity = friendVoiceActivity[user._id];
+    const visible = activity && getFriendshipStatus(boot, user._id) === 'friend'
+      && boot?.channels.some(c => c._id === activity.channelId && c.guildId === activity.guildId && c.type === 'voice');
+    return { ...user, activity: visible ? activity : null };
+  }
   const rosterUsers = useMemo(() => Object.fromEntries(Object.entries(voiceRoster).map(([id, members]) => {
     const users = members.map(m => m.user || { _id: m.userId, username: 'Participant' });
     return [id, [...new Map(users.map(u => [u._id, u])).values()]];
@@ -325,8 +360,8 @@ export default function Workspace() {
       if (typingTimer.current) clearTimeout(typingTimer.current);
       typingTimer.current = setTimeout(() => setTyping([]), 3500);
     });
-    s.on('presence:update', ({ userId, status, activity }: {userId: string; status: User['status']; activity?: User['activity']}) => {
-      const updateUser = (u: User) => u._id === userId ? { ...u, status, activity: activity || null } : u;
+    s.on('presence:update', ({ userId, status }: {userId: string; status: User['status']}) => {
+      const updateUser = (u: User) => u._id === userId ? { ...u, status } : u;
       setBoot(current => current && ({ ...current,
         dms: current.dms.map(c => ({ ...c, recipients: c.recipients?.map(updateUser) })),
         friends: current.friends.map(r => ({ ...r, user: r.user && updateUser(r.user) })),
@@ -334,7 +369,7 @@ export default function Workspace() {
         outgoing: current.outgoing.map(r => ({ ...r, user: r.user && updateUser(r.user) })),
         blocked: current.blocked.map(r => ({ ...r, user: r.user && updateUser(r.user) })),
       }));
-      setProfile(current => current?._id === userId ? { ...current, status, activity: activity || null } : current);
+      setProfile(current => current?._id === userId ? { ...current, status } : current);
     });
     s.on('access:revoked', ({ channelId: revoked }: {channelId: string}) => {
       toast('Channel access changed.');
@@ -544,8 +579,7 @@ export default function Workspace() {
     if (!profile) return;
     try {
       if (action === 'message') { await startDM(profile); return; }
-      if (action === 'join-voice' && profile.activity?.type === 'voice') { joinVoiceActivity(profile); setFullProfile(false); return; }
-      if (action === 'join-voice' && profile.activity?.type === 'voice') { call(profile.activity.channelId); setFullProfile(false); return; }
+      if (action === 'join-voice') { joinVoiceActivity(profile); setFullProfile(false); return; }
       if (action === 'full-profile') { setFullProfile(true); return; }
       if (action === 'mutual-guilds') { toast('Mutual servers are shown on the profile'); return; }
       if (action === 'copy-id') { await navigator.clipboard.writeText(profile._id); toast('User ID copied'); return; }
@@ -561,8 +595,9 @@ export default function Workspace() {
     else if (action === 'channel-info') toast(channel?.topic || 'No channel topic set');
   }
   function joinVoiceActivity(user: User) {
-    if (user.activity?.type !== 'voice') return;
-    const target = bootRef.current?.channels.find(c => c._id === user.activity?.channelId);
+    const activity = withVoiceActivity(user).activity;
+    if (!activity) { toast('That voice activity is no longer available.'); return; }
+    const target = bootRef.current?.channels.find(c => c._id === activity.channelId);
     if (!target || target.type !== 'voice') { toast('That voice channel is no longer available.'); void refresh().catch(() => {}); return; }
     visit(channelPath(target));
     call(target._id);
@@ -674,7 +709,7 @@ export default function Workspace() {
               onVoice={id => call(id)} onSettings={() => setSettings(true)} onManage={openDialog} muted={muted} deafened={deafened}
               onVoiceToggle={voiceToggle} voiceRoster={voiceRoster} voiceChannelId={voiceChannel} voiceDock={voiceDock}
               onVoiceUser={u => { setProfile(u); setFullProfile(true); }}/>
-          : <ConversationSidebar user={boot.user} dms={boot.dms} activePage={page} activeId={showChat ? channelId : null} onSelect={selectChannel}
+          : <ConversationSidebar user={boot.user} dms={boot.dms.map(dm => ({ ...dm, recipients: dm.recipients?.map(user => withVoiceActivity(user)) }))} activePage={page} activeId={showChat ? channelId : null} onSelect={selectChannel}
               onNavigate={navigate} onNewDM={() => openDialog('new-dm')} onSettings={() => setSettings(true)} onVoiceToggle={voiceToggle}
               muted={muted} deafened={deafened} voiceDock={voiceDock}/>}
       </div>
@@ -703,7 +738,7 @@ export default function Workspace() {
               : <Composer channel={channel} currentUserId={boot.user._id} reply={reply} onCancelReply={() => setReply(null)} onSend={send}
                 onTyping={() => socket?.emit('typing:start', { channelId })}/>}
           </div>}
-        </> : page === 'friends' ? <FriendsView friends={boot.friends} incoming={boot.incoming} outgoing={boot.outgoing} blocked={boot.blocked}
+        </> : page === 'friends' ? <FriendsView friends={boot.friends.map(friend => ({ ...friend, user: withVoiceActivity(friend.user) }))} incoming={boot.incoming} outgoing={boot.outgoing} blocked={boot.blocked}
               onRefresh={refresh} onJoinVoice={joinVoiceActivity}
               onDM={async u => { try { await startDM(u); } catch (e) { toast(e instanceof Error ? e.message : 'Unable to open DM'); } }}/>
           : page === 'unavailable' || page === 'not-found' ? <div className={styles.routeError} role="status">
@@ -717,7 +752,7 @@ export default function Workspace() {
 
       </main>
       {search ? <SearchResults query={search} onClose={() => setSearch('')} onSelect={onSelectSearch}/>
-        : !showVoiceStage && showChat && profile ? <ProfilePanel user={profile} relationship={getFriendshipStatus(boot, profile._id)} onClose={() => setProfile(null)} onAction={a => void profileAction(a)} mutualGuilds={boot.guilds.filter(g => g.memberIds?.includes(profile._id))}/>
+        : !showVoiceStage && showChat && profile ? <ProfilePanel user={withVoiceActivity(profile)} relationship={getFriendshipStatus(boot, profile._id)} onClose={() => setProfile(null)} onAction={a => void profileAction(a)} mutualGuilds={boot.guilds.filter(g => g.memberIds?.includes(profile._id))}/>
         : !showVoiceStage && showChat && guild && members ? <MemberList guild={guild} onSelect={u => { setProfile(u); setMembers(false); }}/> : null}
       </div>
       </section>
@@ -760,7 +795,7 @@ export default function Workspace() {
         <button className={edit.deleting ? styles.danger : styles.primary} type="submit">{edit.deleting ? 'Delete' : 'Save'}</button></div>
     </form></div>}
     {fullProfile && profile && <div className={styles.overlay} onMouseDown={e => { if (e.target === e.currentTarget) setFullProfile(false); }}>
-      <div className={styles.fullProfile}><ProfilePanel user={profile} relationship={getFriendshipStatus(boot, profile._id)} onClose={() => setFullProfile(false)} onAction={a => void profileAction(a)} mutualGuilds={boot.guilds.filter(g => g.memberIds?.includes(profile._id))}/>
+      <div className={styles.fullProfile}><ProfilePanel user={withVoiceActivity(profile)} relationship={getFriendshipStatus(boot, profile._id)} onClose={() => setFullProfile(false)} onAction={a => void profileAction(a)} mutualGuilds={boot.guilds.filter(g => g.memberIds?.includes(profile._id))}/>
         {!['self', 'blocked'].includes(getFriendshipStatus(boot, profile._id)) &&
           <button className={styles.primary} onClick={() => void profileAction('message')}>Message</button>}</div>
     </div>}
