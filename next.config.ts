@@ -1,17 +1,11 @@
-import type { NextConfig } from "next";
-
-const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
-  turbopack: {
-    root: process.cwd(),
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
-  },
+import type { NextConfig } from 'next';
+const config: NextConfig = {
+  poweredByHeader: false,
+  devIndicators: false,
+  agentRules: false,
+  experimental: { agentUpgrade: false },
+  outputFileTracingRoot: process.cwd(),
+  distDir: process.env.NEXT_BUILD_DIR || '.next',
+  serverExternalPackages: ['mongoose'],
 };
-
-export default nextConfig;
+export default config;

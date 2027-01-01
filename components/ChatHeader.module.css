@@ -1,0 +1,97 @@
+.header {
+  height: 48px;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 8px 0 16px;
+  box-sizing: border-box;
+  background: #1e1f22;
+  border-bottom: 1px solid #303136;
+  color: #f2f3f5;
+}
+.heading {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.heading span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heading svg { flex-shrink: 0; color: #a4a6ad; }
+.avatar, .defaultAvatar {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.defaultAvatar {
+  display: grid;
+  place-items: center;
+  background: #43a864;
+  color: white;
+  font-size: 12px;
+}
+.tools { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.iconButton {
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 3px;
+  background: none;
+  color: #b5b7be;
+  cursor: pointer;
+}
+.iconButton:hover, .iconButton:focus-visible { color: #f2f3f5; }
+.search {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  width: 244px;
+  min-width: 70px;
+  border: 1px solid #303136;
+  border-radius: 5px;
+  padding: 0 6px 0 8px;
+  background: #1b1c1f;
+  box-sizing: border-box;
+}
+.search:focus-within { border-color: #62646d; }
+.search input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: #dbdee1;
+  font: inherit;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.search input::placeholder { color: #94969f; opacity: 1; }
+.search button {
+  padding: 0;
+  color: #94969f;
+  background: transparent;
+  border: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+@media (max-width: 850px) {
+  .tools { gap: 6px; }
+  .search { width: 150px; }
+}
+@media (max-width: 600px) {
+  .header { padding-left: 8px; gap: 5px; }
+  .tools { gap: 3px; }
+  .search { width: 95px; }
+}

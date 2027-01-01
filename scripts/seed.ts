@@ -1,371 +1,159 @@
-import mongoose from "mongoose";
-import bcrypt from "bcryptjs";
-import { connectDB } from "@/lib/db";
-import {
-  Category,
-  Channel,
-  DM,
-  Friend,
-  Invite,
-  Member,
-  Message,
-  Role,
-  Server,
-  User,
-  VoiceSession,
-} from "@/lib/models";
-import { ADMIN_ROLE_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS } from "@/lib/permissions";
+/**
+ * Idempotent local demo data. Run with `npm run seed` after setting MONGODB_URI.
+ * Existing records are never overwritten. The stable IDs identify only this demo.
+ * Demo login: alexii_demo@example.test / DemoDiscord!2026
+ */
+import { createHash } from 'node:crypto';
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+import { connectDB } from '../server/db';
+import { User, Guild, Channel, Message, Relationship, Role, Reaction, ReadState, Invite } from '../models';
 
-const DEMO_PASSWORD = "demo12345";
+const namespace = 'discord-clone-demo-v1';
+const id = (key: string) => new mongoose.Types.ObjectId(createHash('sha256').update(namespace + ':' + key).digest('hex').slice(0, 24));
+const now = Date.now();
+const minutesAgo = (minutes: number) => new Date(now - minutes * 60_000);
+const daysAgo = (days: number) => new Date(now - days * 86_400_000);
 
-type SeedUser = {
-  seedKey: string;
-  username: string;
-  discriminator: string;
-  displayName: string;
-  email: string;
-  avatarColor: string;
-  bio: string;
-  status: "online" | "idle" | "dnd" | "invisible";
-  customStatus: string;
-};
-
-const seedUsers: SeedUser[] = [
-  { seedKey: "user-nova", username: "nova_dev", discriminator: "1001", displayName: "Nova", email: "nova@demo.test", avatarColor: "#5865F2", bio: "Building local-first demos. TypeScript enjoyer.", status: "online", customStatus: "Shipping discord-reference" },
-  { seedKey: "user-mira", username: "mira.codes", discriminator: "1002", displayName: "Mira Chen", email: "mira@demo.test", avatarColor: "#EB459E", bio: "Frontend dev. React + design systems.", status: "online", customStatus: "In a meeting" },
-  { seedKey: "user-eli", username: "eli_builds", discriminator: "1003", displayName: "Eli Morgan", email: "eli@demo.test", avatarColor: "#57F287", bio: "Backend + infra. MongoDB fan.", status: "idle", customStatus: "" },
-  { seedKey: "user-noor", username: "noor_ops", discriminator: "1004", displayName: "Noor Patel", email: "noor@demo.test", avatarColor: "#FEE75C", bio: "Ops lead. Keeping the servers green.", status: "online", customStatus: "On-call" },
-  { seedKey: "user-ada", username: "ada_partner", discriminator: "1005", displayName: "Ada Okafor", email: "ada@demo.test", avatarColor: "#ED4245", bio: "Partnerships. Healthcare tech.", status: "dnd", customStatus: "Do not ping" },
-  { seedKey: "user-cleo", username: "cleo_mktg", discriminator: "1006", displayName: "Cleo Rivera", email: "cleo@demo.test", avatarColor: "#9B59B6", bio: "Marketing. Storyteller.", status: "online", customStatus: "Launching something" },
-  { seedKey: "user-ren", username: "ren_sales", discriminator: "1007", displayName: "Ren Ito", email: "ren@demo.test", avatarColor: "#E67E22", bio: "Account exec. Coffee first.", status: "invisible", customStatus: "" },
-  { seedKey: "user-ivy", username: "ivy_revops", discriminator: "1008", displayName: "Ivy Thompson", email: "ivy@demo.test", avatarColor: "#1ABC9C", bio: "RevOps. Dashboards are my love language.", status: "online", customStatus: "" },
+const palettes = [
+  ['#102440','#4777a9','#d3e6ff'], ['#522741','#c76f90','#ffe1de'],
+  ['#112e29','#2d8962','#b8ef9b'], ['#261f55','#8052cd','#efbfff'],
+  ['#39221a','#db7634','#ffe298'], ['#0e344a','#2d9ab4','#b2f2e4'],
+  ['#292c3a','#697284','#f4e9cd'], ['#412037','#a34168','#ffafaf'],
 ];
+const svgUrl = (body: string) => 'data:image/svg+xml;base64,' + Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' + body + '</svg>'
+).toString('base64');
 
-async function seed() {
-  await connectDB();
-  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 12);
-
-  const userIds = new Map<string, mongoose.Types.ObjectId>();
-  for (const fixture of seedUsers) {
-    const user = await User.findOneAndUpdate(
-      { seedKey: fixture.seedKey },
-      { $set: { ...fixture, password: passwordHash, lastSeenAt: new Date() } },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-    );
-    userIds.set(fixture.seedKey, user._id);
+function avatar(n: number, controller = false): string {
+  if (controller) return svgUrl('<rect width="100" height="100" fill="#39a763"/><path d="M30 32 Q37 27 44 31 L46 36 Q50 35 54 36 L56 31 Q63 27 70 32 Q82 43 82 63 Q74 72 65 69 L60 62 Q50 66 40 62 L35 69 Q26 72 18 63 Q18 43 30 32Z" fill="white"/><ellipse cx="39" cy="51" rx="5" ry="6" fill="#39a763"/><ellipse cx="61" cy="51" rx="5" ry="6" fill="#39a763"/>');
+  const [dark, mid, light] = palettes[n % palettes.length];
+  let stars = '';
+  for (let j = 0; j < 20; j++) {
+    const x = (n * 19 + j * 37 + 7) % 100;
+    const y = (n * 13 + j * 23 + 11) % 73;
+    stars += '<circle cx="' + x + '" cy="' + y + '" r="' + (j % 3 === 0 ? 1.4 : 0.65) + '" fill="' + light + '" opacity=".8"/>';
   }
-
-  const novaId = userIds.get("user-nova")!;
-  const miraId = userIds.get("user-mira")!;
-  const eliId = userIds.get("user-eli")!;
-  const noorId = userIds.get("user-noor")!;
-  const adaId = userIds.get("user-ada")!;
-  const cleoId = userIds.get("user-cleo")!;
-  const renId = userIds.get("user-ren")!;
-  const ivyId = userIds.get("user-ivy")!;
-
-  // --- Server 1: Nova Devs (owned by Nova, discoverable) ---
-  const novaDevs = await Server.findOneAndUpdate(
-    { seedKey: "server-nova-devs" },
-    {
-      $set: {
-        seedKey: "server-nova-devs",
-        name: "Nova Devs",
-        description: "A friendly local community for builders shipping Next.js + MongoDB demos.",
-        iconColor: "#5865F2",
-        ownerId: novaId,
-        discoverable: true,
-        memberCount: 6,
-      },
-    },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-
-  const novaAdminRole = await Role.findOneAndUpdate(
-    { seedKey: "role-nova-admin" },
-    {
-      $set: {
-        seedKey: "role-nova-admin",
-        serverId: novaDevs._id,
-        name: "Admin",
-        color: "#E67E22",
-        permissions: ADMIN_ROLE_PERMISSIONS,
-        position: 2,
-        hoist: true,
-        mentionable: true,
-      },
-    },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  const novaModRole = await Role.findOneAndUpdate(
-    { seedKey: "role-nova-mod" },
-    {
-      $set: {
-        seedKey: "role-nova-mod",
-        serverId: novaDevs._id,
-        name: "Moderator",
-        color: "#EB459E",
-        permissions: ["MANAGE_MESSAGES", "KICK_MEMBERS", "VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT"],
-        position: 1,
-        hoist: true,
-        mentionable: true,
-      },
-    },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  await Role.findOneAndUpdate(
-    { seedKey: "role-nova-everyone" },
-    {
-      $set: {
-        seedKey: "role-nova-everyone",
-        serverId: novaDevs._id,
-        name: "@everyone",
-        color: "#99AAB5",
-        permissions: DEFAULT_ROLE_PERMISSIONS,
-        position: 0,
-        hoist: false,
-        mentionable: false,
-      },
-    },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-
-  const novaMembers: Array<{ key: string; userId: mongoose.Types.ObjectId; nickname: string; roles: mongoose.Types.ObjectId[] }> = [
-    { key: "member-nova-nova", userId: novaId, nickname: "", roles: [novaAdminRole._id] },
-    { key: "member-nova-mira", userId: miraId, nickname: "Mira", roles: [novaModRole._id] },
-    { key: "member-nova-eli", userId: eliId, nickname: "", roles: [] },
-    { key: "member-nova-noor", userId: noorId, nickname: "Noor", roles: [] },
-    { key: "member-nova-cleo", userId: cleoId, nickname: "", roles: [] },
-    { key: "member-nova-ivy", userId: ivyId, nickname: "", roles: [] },
-  ];
-  for (const m of novaMembers) {
-    await Member.findOneAndUpdate(
-      { seedKey: m.key },
-      { $set: { seedKey: m.key, serverId: novaDevs._id, userId: m.userId, nickname: m.nickname, roleIds: m.roles, joinedAt: new Date("2026-11-20T10:00:00Z") } },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-    );
-  }
-
-  const catText = await Category.findOneAndUpdate(
-    { seedKey: "cat-nova-text" },
-    { $set: { seedKey: "cat-nova-text", serverId: novaDevs._id, name: "Text Channels", position: 0 } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  const catVoice = await Category.findOneAndUpdate(
-    { seedKey: "cat-nova-voice" },
-    { $set: { seedKey: "cat-nova-voice", serverId: novaDevs._id, name: "Voice Channels", position: 1 } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-
-  const novaChannels: Array<Record<string, unknown>> = [
-    { seedKey: "channel-nova-general", serverId: novaDevs._id, categoryId: catText._id, type: "text", name: "general", topic: "General discussion for Nova Devs", position: 0, nsfw: false, slowmodeSeconds: 0, parentThreadId: null },
-    { seedKey: "channel-nova-announcements", serverId: novaDevs._id, categoryId: catText._id, type: "announcement", name: "announcements", topic: "Official updates", position: 1, nsfw: false, slowmodeSeconds: 0, parentThreadId: null },
-    { seedKey: "channel-nova-showcase", serverId: novaDevs._id, categoryId: catText._id, type: "text", name: "showcase", topic: "Show what you shipped", position: 2, nsfw: false, slowmodeSeconds: 0, parentThreadId: null },
-    { seedKey: "channel-nova-help", serverId: novaDevs._id, categoryId: catText._id, type: "forum", name: "help-forum", topic: "Ask questions, get unstuck", position: 3, nsfw: false, slowmodeSeconds: 0, parentThreadId: null },
-    { seedKey: "channel-nova-lounge", serverId: novaDevs._id, categoryId: catVoice._id, type: "voice", name: "Lounge", topic: "", position: 0, nsfw: false, slowmodeSeconds: 0, parentThreadId: null },
-    { seedKey: "channel-nova-pairing", serverId: novaDevs._id, categoryId: catVoice._id, type: "voice", name: "Pairing Room", topic: "", position: 1, nsfw: false, slowmodeSeconds: 0, parentThreadId: null },
-  ];
-  const novaChannelIds = new Map<string, mongoose.Types.ObjectId>();
-  for (const ch of novaChannels) {
-    const doc = await Channel.findOneAndUpdate(
-      { seedKey: ch.seedKey as string },
-      { $set: ch },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-    );
-    novaChannelIds.set(ch.seedKey as string, doc._id);
-  }
-
-  await Invite.findOneAndUpdate(
-    { seedKey: "invite-nova-welcome" },
-    {
-      $set: {
-        seedKey: "invite-nova-welcome",
-        serverId: novaDevs._id,
-        code: "novadev1",
-        createdBy: novaId,
-        uses: 3,
-        maxUses: 0,
-        expiresAt: null,
-      },
-    },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-
-  // --- Server 2: Design Club (owned by Mira, discoverable) ---
-  const designClub = await Server.findOneAndUpdate(
-    { seedKey: "server-design-club" },
-    {
-      $set: {
-        seedKey: "server-design-club",
-        name: "Design Club",
-        description: "Critiques, inspo, and portfolio nights for product designers.",
-        iconColor: "#EB459E",
-        ownerId: miraId,
-        discoverable: true,
-        memberCount: 4,
-      },
-    },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  const designAdmin = await Role.findOneAndUpdate(
-    { seedKey: "role-design-admin" },
-    { $set: { seedKey: "role-design-admin", serverId: designClub._id, name: "Admin", color: "#E67E22", permissions: ADMIN_ROLE_PERMISSIONS, position: 2, hoist: true, mentionable: true } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  await Role.findOneAndUpdate(
-    { seedKey: "role-design-everyone" },
-    { $set: { seedKey: "role-design-everyone", serverId: designClub._id, name: "@everyone", color: "#99AAB5", permissions: DEFAULT_ROLE_PERMISSIONS, position: 0, hoist: false, mentionable: false } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  const designMembers = [
-    { key: "member-design-mira", userId: miraId, roles: [designAdmin._id] },
-    { key: "member-design-nova", userId: novaId, roles: [] },
-    { key: "member-design-cleo", userId: cleoId, roles: [] },
-    { key: "member-design-ada", userId: adaId, roles: [] },
-  ];
-  for (const m of designMembers) {
-    await Member.findOneAndUpdate(
-      { seedKey: m.key },
-      { $set: { seedKey: m.key, serverId: designClub._id, userId: m.userId, nickname: "", roleIds: m.roles, joinedAt: new Date("2026-11-22T10:00:00Z") } },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-    );
-  }
-  const designCat = await Category.findOneAndUpdate(
-    { seedKey: "cat-design-text" },
-    { $set: { seedKey: "cat-design-text", serverId: designClub._id, name: "Text Channels", position: 0 } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  const designGeneral = await Channel.findOneAndUpdate(
-    { seedKey: "channel-design-general" },
-    { $set: { seedKey: "channel-design-general", serverId: designClub._id, categoryId: designCat._id, type: "text", name: "general", topic: "Design chat", position: 0, nsfw: false, slowmodeSeconds: 0, parentThreadId: null } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  await Channel.findOneAndUpdate(
-    { seedKey: "channel-design-crit" },
-    { $set: { seedKey: "channel-design-crit", serverId: designClub._id, categoryId: designCat._id, type: "text", name: "critiques", topic: "Post work for feedback", position: 1, nsfw: false, slowmodeSeconds: 0, parentThreadId: null } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  await Invite.findOneAndUpdate(
-    { seedKey: "invite-design-welcome" },
-    { $set: { seedKey: "invite-design-welcome", serverId: designClub._id, code: "designclub", createdBy: miraId, uses: 1, maxUses: 0, expiresAt: null } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-
-  // --- Messages in Nova Devs #general ---
-  const generalId = novaChannelIds.get("channel-nova-general")!;
-  const showcaseId = novaChannelIds.get("channel-nova-showcase")!;
-  const announceId = novaChannelIds.get("channel-nova-announcements")!;
-
-  const seedMessages: Array<Record<string, unknown>> = [
-    { seedKey: "msg-nova-1", channelId: generalId, serverId: novaDevs._id, authorId: novaId, content: "Welcome to Nova Devs! This is a local demo server — everything here is fictional and stored in your local MongoDB.", replyToId: null, threadId: null, editedAt: null, pinned: true, reactions: [{ emoji: "👋", userIds: [miraId, eliId] }, { emoji: "🔥", userIds: [noorId] }], createdAt: new Date("2026-12-10T09:00:00Z") },
-    { seedKey: "msg-nova-2", channelId: generalId, serverId: novaDevs._id, authorId: miraId, content: "The new sidebar layout is live in the demo. Categories collapse, voice channels show who's inside — very Discord.", replyToId: null, threadId: null, editedAt: null, pinned: false, reactions: [{ emoji: "❤️", userIds: [novaId, cleoId] }], createdAt: new Date("2026-12-10T09:05:00Z") },
-    { seedKey: "msg-nova-3", channelId: generalId, serverId: novaDevs._id, authorId: eliId, content: "Polling every 4s keeps chat feeling live without WebSockets. Good enough for a local reference, and the API is shaped for a real gateway later.", replyToId: null, threadId: null, editedAt: null, pinned: false, reactions: [], createdAt: new Date("2026-12-10T09:12:00Z") },
-    { seedKey: "msg-nova-4", channelId: generalId, serverId: novaDevs._id, authorId: noorId, content: "Reminder: try the Lounge voice channel — join, mute, toggle camera. It's simulated presence, no audio leaves your machine.", replyToId: null, threadId: null, editedAt: null, pinned: false, reactions: [{ emoji: "🎧", userIds: [ivyId] }], createdAt: new Date("2026-12-10T09:20:00Z") },
-    { seedKey: "msg-nova-5", channelId: generalId, serverId: novaDevs._id, authorId: ivyId, content: "Just pinned the welcome message. Hover any message to reply, react, or pin it yourself (mods can pin too).", replyToId: null, threadId: null, editedAt: null, pinned: false, reactions: [], createdAt: new Date("2026-12-10T09:26:00Z") },
-    { seedKey: "msg-nova-6", channelId: showcaseId, serverId: novaDevs._id, authorId: cleoId, content: "Shipped the landing page mock today — posting the Figma link in critiques over in Design Club.", replyToId: null, threadId: null, editedAt: null, pinned: false, reactions: [{ emoji: "🎉", userIds: [miraId, novaId, ivyId] }], createdAt: new Date("2026-12-11T14:00:00Z") },
-    { seedKey: "msg-nova-7", channelId: announceId, serverId: novaDevs._id, authorId: novaId, content: "📢 Nova Devs is now discoverable! Find us via the compass (Discover) in the left rail. Invite code: novadev1", replyToId: null, threadId: null, editedAt: null, pinned: true, reactions: [{ emoji: "🚀", userIds: [eliId, noorId, miraId] }], createdAt: new Date("2026-12-11T15:00:00Z") },
-    { seedKey: "msg-design-1", channelId: designGeneral._id, serverId: designClub._id, authorId: miraId, content: "Welcome to Design Club! Drop your latest work in #critiques — kind, specific feedback only.", replyToId: null, threadId: null, editedAt: null, pinned: true, reactions: [{ emoji: "🎨", userIds: [cleoId, novaId] }], createdAt: new Date("2026-12-09T11:00:00Z") },
-  ];
-  for (const msg of seedMessages) {
-    await Message.findOneAndUpdate(
-      { seedKey: msg.seedKey as string },
-      { $set: msg },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-    );
-  }
-
-  // --- Friends ---
-  const friendRows: Array<Record<string, unknown>> = [
-    { seedKey: "friend-nova-mira", userId: novaId, friendId: miraId, status: "accepted", requestedBy: novaId },
-    { seedKey: "friend-nova-eli", userId: novaId, friendId: eliId, status: "accepted", requestedBy: eliId },
-    { seedKey: "friend-nova-noor", userId: novaId, friendId: noorId, status: "pending", requestedBy: noorId },
-    { seedKey: "friend-nova-cleo", userId: novaId, friendId: cleoId, status: "pending", requestedBy: novaId },
-    { seedKey: "friend-mira-ada", userId: miraId, friendId: adaId, status: "accepted", requestedBy: miraId },
-  ];
-  for (const row of friendRows) {
-    await Friend.findOneAndUpdate(
-      { seedKey: row.seedKey as string },
-      { $set: row },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-    );
-  }
-
-  // --- DM Nova <-> Mira (channel id mirrors DM id) ---
-  let dm = await DM.findOne({ seedKey: "dm-nova-mira" }).lean();
-  if (!dm) {
-    dm = await DM.create({
-      seedKey: "dm-nova-mira",
-      participantIds: [novaId, miraId],
-      lastMessageAt: new Date("2026-12-12T10:00:00Z"),
-    });
-  }
-  await Channel.findOneAndUpdate(
-    { _id: dm._id },
-    {
-      $setOnInsert: {
-        _id: dm._id,
-        seedKey: `dm-channel-${dm._id.toString()}`,
-        serverId: null,
-        categoryId: null,
-        type: "text",
-        name: "Direct Message",
-        topic: "",
-        position: 0,
-        nsfw: false,
-        slowmodeSeconds: 0,
-        parentThreadId: null,
-      },
-    },
-    { upsert: true },
-  );
-  const dmMessages: Array<Record<string, unknown>> = [
-    { seedKey: "msg-dm-1", channelId: dm._id, serverId: null, authorId: miraId, content: "Hey! The member list grouping by hoisted roles looks great.", replyToId: null, threadId: null, editedAt: null, pinned: false, reactions: [], createdAt: new Date("2026-12-12T09:58:00Z") },
-    { seedKey: "msg-dm-2", channelId: dm._id, serverId: null, authorId: novaId, content: "Thanks! Try editing this message — hover it and hit the pencil.", replyToId: null, threadId: null, editedAt: null, pinned: false, reactions: [{ emoji: "👍", userIds: [miraId] }], createdAt: new Date("2026-12-12T10:00:00Z") },
-  ];
-  for (const msg of dmMessages) {
-    await Message.findOneAndUpdate(
-      { seedKey: msg.seedKey as string },
-      { $set: msg },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-    );
-  }
-
-  // --- Voice presence: Mira + Eli in Lounge ---
-  const loungeId = novaChannelIds.get("channel-nova-lounge")!;
-  await VoiceSession.findOneAndUpdate(
-    { seedKey: "voice-mira-lounge" },
-    { $set: { seedKey: "voice-mira-lounge", channelId: loungeId, userId: miraId, muted: false, deafened: false, videoOn: true, joinedAt: new Date() } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-  await VoiceSession.findOneAndUpdate(
-    { seedKey: "voice-eli-lounge" },
-    { $set: { seedKey: "voice-eli-lounge", channelId: loungeId, userId: eliId, muted: true, deafened: false, videoOn: false, joinedAt: new Date() } },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
-
-  void renId;
-  void adaId;
-
-  const counts = await Promise.all([
-    User.countDocuments(),
-    Server.countDocuments(),
-    Member.countDocuments(),
-    Channel.countDocuments(),
-    Message.countDocuments(),
-    Friend.countDocuments(),
-    DM.countDocuments(),
-  ]);
-  console.log(
-    `Discord demo seed complete (safe upserts): ${counts[0]} users, ${counts[1]} servers, ${counts[2]} members, ${counts[3]} channels, ${counts[4]} messages, ${counts[5]} friendships, ${counts[6]} DMs.`,
-  );
-  console.log("Demo login: nova@demo.test / demo12345 (all seeded users share this password)");
+  const peak = 21 + (n * 11 % 35);
+  return svgUrl('<defs><linearGradient id="g" x2=".9" y2="1"><stop stop-color="' + dark + '"/><stop offset=".6" stop-color="' + mid + '"/><stop offset="1" stop-color="' + dark + '"/></linearGradient></defs><rect width="100" height="100" fill="url(#g)"/>' +
+    '<circle cx="' + (25 + n * 7 % 55) + '" cy="27" r="15" fill="' + light + '" opacity=".72"/>' + stars +
+    '<path d="M0 72 L' + peak + ' 39 L53 68 L74 43 L100 69 V100 H0Z" fill="' + mid + '"/>' +
+    '<path d="M0 83 Q21 56 45 77 T100 65 V100 H0Z" fill="' + dark + '"/>' +
+    '<path d="M0 91 Q28 70 52 87 T100 78" stroke="' + light + '" stroke-width="2" fill="none" opacity=".6"/>');
+}
+function icon(n: number, letter: string): string {
+  const [dark, mid, light] = palettes[(n + 3) % palettes.length];
+  return svgUrl('<rect width="100" height="100" rx="25" fill="' + dark + '"/><path d="M0 77 L100 12 V100 H0Z" fill="' + mid + '"/><path d="M10 80 L90 28" stroke="' + light + '" opacity=".45" stroke-width="3"/><text x="50" y="66" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="48" fill="' + light + '">' + letter + '</text>');
 }
 
-seed()
-  .catch((error: unknown) => {
-    console.error("Seed failed:", error);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await mongoose.disconnect();
+const names = ['X Æ A-Xii', 'Gargie', '! Ash', 'Tiffany', 'mysticalmermaid', 'Rex', 'Alyssa', 'yona', 'Z', 'Riahh.', 'NetherX', 'Technosteven', 'technoman', 'littlemissbell', 'Tempest', 'Ada Wong', 'Anya.11', 'ninii / Archi', 'saruma', 'StarrLord', 'Lord Voldemort', 'Nova', 'Kairo', 'Orbit'];
+const usernames = ['alexii_demo', 'gargie0868', 'ash_demo', 'tiffany_demo', 'mermaid_demo', 'rex_demo', 'alyssa_demo', 'yona_demo', 'z_demo', 'riahh_demo', 'netherx_demo', 'technosteven_demo', 'technoman_demo', 'littlemissbell_demo', 'tempest_demo', 'adawong_demo', 'anya_demo', 'ninii_demo', 'saruma_demo', 'starrlord_demo', 'voldemort_demo', 'nova_demo', 'kairo_demo', 'orbit_demo'];
+const guildNames = ['Keystone', 'Arcane Circle', 'Foundry', 'Studio North', 'Nightfall', 'Aurora', 'Black Lantern', 'Nova Labs', 'Lunar Lounge', 'Pixel Workshop', 'Vertex', 'The Observatory'];
+const conversation = [
+  [1, 'No, I didnt.'],
+  [0, 'oh then you might need to give a bit of more focused sessions I guess'],
+  [0, 'so have you started the syllabus already or not yet'],
+  [1, "I have i am done with 1,2 and central tendencies. I’m just having a hard time navigating as to what should be done next and allocating my time with it as I also have other subjects to do rn"],
+  [0, 'after these you might be next be moving to measure of dispersion and moments I guess'],
+  [0, 'have you found what you already studied a revision kind or more like you need to give some effort to it?'],
+  [1, 'Yess, umm i need to give more effort to it.'],
+  [0, 'were you good in it during 10th?'],
+  [1, 'Btw, thank you soo much, for the help you, i really appreciate it!!!!!'],
+  [0, 'also ur syllabus have few practicals listed do those have anything to do with exams'],
+  [0, 'yeah alright'],
+  [1, 'Umm noo, its one of the sole reason why i am in arts.'],
+  [1, 'They dont'],
+  [0, 'just go and practice might be good till exam then'],
+  [1, 'Yepp'],
+  [0, 'okay good luck'],
+  [1, 'Thankss!!'],
+] as const;
+
+async function insertOnce(model: mongoose.Model<any>, docs: Record<string, unknown>[]) {
+  if (!docs.length) return;
+  await model.bulkWrite(docs.map(doc => ({
+    updateOne: {
+      filter: { _id: doc._id },
+      update: { $setOnInsert: doc },
+      upsert: true,
+      timestamps: false,
+    },
+  })), { ordered: true });
+}
+
+async function main() {
+  if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is required. Load .env.local or export it before seeding.');
+  await connectDB();
+  const passwordHash = await bcrypt.hash('DemoDiscord!2026', 12);
+  const users = names.map((name, i) => ({
+    _id: id('user:' + i), username: usernames[i], email: usernames[i] + '@example.test',
+    passwordHash, displayName: name, avatar: avatar(i, i === 1),
+    status: i === 0 ? 'idle' : i % 7 === 0 ? 'dnd' : i % 6 === 0 ? 'invisible' : 'online',
+    bio: '',
+    createdAt: daysAgo(100 - i * 2), updatedAt: minutesAgo(i),
+  }));
+  // Detect collisions before inserting anything into a database with existing accounts.
+  for (const user of users) {
+    const found = await User.findOne({ $or: [{ _id: user._id }, { username: user.username }, { email: user.email }] }).select('username email').lean() as { _id: mongoose.Types.ObjectId; username: string; email: string } | null;
+    if (found && (String(found._id) !== String(user._id) || found.email !== user.email || found.username !== user.username)) {
+      throw new Error('Existing account conflicts with demo account ' + user.username + '. No data was changed.');
+    }
+  }
+  await insertOnce(User, users);
+  const guilds = guildNames.map((name, i) => ({
+    _id: id('guild:' + i), name, icon: icon(i, name[0]), ownerId: id('user:0'),
+    description: 'A community for ' + name + '.', memberIds: (i === 0 ? users.slice(0, 8) : [users[0], ...users.slice(2, 9 + i % 8)]).map(u => u._id),
+    roleIds: [id('role:' + i + ':everyone'), id('role:' + i + ':mod')],
+    defaultRoleId: id('role:' + i + ':everyone'), createdAt: daysAgo(80 - i), updatedAt: minutesAgo(20 + i),
+  }));
+  await insertOnce(Guild, guilds);
+  const roles = guilds.flatMap((g, i) => [
+    { _id: id('role:' + i + ':everyone'), guildId: g._id, name: '@everyone', color: '#99aab5', permissions: ['view_channel','send_messages','read_history','connect','speak','add_reactions'], position: 0, memberIds: [], createdAt: daysAgo(80-i), updatedAt: daysAgo(80-i) },
+    { _id: id('role:' + i + ':mod'), guildId: g._id, name: 'Moderator', color: '#53a4e5', permissions: ['manage_messages','kick_members','create_invites'], position: 1, memberIds: [id(i === 0 ? 'user:1' : 'user:2')], createdAt: daysAgo(80-i), updatedAt: daysAgo(80-i) },
+  ]);
+  await insertOnce(Role, roles);
+  const guildChannels = guilds.flatMap((g, i) => ['general','introductions','announcements','off-topic','projects','General voice','Study room'].map((name, j) => ({
+    _id: id('guild-channel:' + i + ':' + j), guildId: g._id, name,
+    type: j >= 5 ? 'voice' : j === 2 ? 'announcement' : 'text',
+    position: j, topic: j === 0 ? 'Welcome to ' + g.name : '',
+    createdAt: daysAgo(70-i), updatedAt: daysAgo(70-i),
+  })));
+  const dms = users.slice(1, 22).map((u, i) => ({
+    _id: id('dm:' + i), name: u.displayName, type: 'dm', guildId: null,
+    recipientIds: [id('user:0'), u._id], createdAt: daysAgo(30 + i),
+    updatedAt: minutesAgo(i === 0 ? 1 : i * 73 + 20),
+  }));
+  await insertOnce(Channel, [...guildChannels, ...dms]);
+  const relationships = users.slice(1, 19).map((u, i) => ({
+    _id: id('relationship:' + i), userId: id('user:0'), recipientId: u._id,
+    type: 'friend', createdAt: daysAgo(20+i), updatedAt: daysAgo(20+i),
+  }));
+  await insertOnce(Relationship, relationships);
+  const messages: Record<string, unknown>[] = [];
+  conversation.forEach(([author, content], i) => {
+    messages.push({ _id: id('conversation:' + i), channelId: dms[0]._id, authorId: users[author]._id, content,
+      ...(i === 6 ? { replyToId: id('conversation:4') } : {}),
+      createdAt: minutesAgo(34 - i * 2), updatedAt: minutesAgo(34 - i * 2) });
   });
+  const dmLines = ['Hey! How’s it going?', 'Pretty good, thanks for asking!', 'Sounds good ✨'];
+  dms.slice(1).forEach((dm, i) => dmLines.forEach((content, j) => {
+    const time = minutesAgo((i + 1) * 73 + 25 - j * 2);
+    messages.push({ _id: id('dm-message:' + i + ':' + j), channelId: dm._id, authorId: users[j === 1 ? 0 : i + 2]._id, content, createdAt: time, updatedAt: time });
+  }));
+  guilds.forEach((g, i) => {
+    ['Welcome everyone! Glad you’re here.', 'What are you working on today?', 'I’ll share an update soon.'].forEach((content, j) => {
+      const time = minutesAgo(120 - j * 12 + i);
+      messages.push({ _id: id('guild-message:' + i + ':' + j), channelId: id('guild-channel:' + i + ':0'), authorId: users[i > 0 && j === 1 ? 3 : j]._id, content, createdAt: time, updatedAt: time });
+    });
+  });
+  await insertOnce(Message, messages);
+  await insertOnce(Reaction, [{ _id: id('reaction:0'), messageId: id('conversation:15'), userId: id('user:1'), emoji: '👍', createdAt: minutesAgo(3), updatedAt: minutesAgo(3) }]);
+  await insertOnce(ReadState, dms.map((dm, i) => ({
+    _id: id('read:' + i), userId: id('user:0'), channelId: dm._id,
+    lastReadMessageId: i === 0 ? id('conversation:16') : id('dm-message:' + (i-1) + ':2'),
+    createdAt: minutesAgo(1), updatedAt: minutesAgo(1),
+  })));
+  await insertOnce(Invite, [{ _id: id('invite:0'), code: 'demokeystone', guildId: guilds[0]._id, creatorId: users[0]._id, createdAt: daysAgo(1), updatedAt: daysAgo(1) }]);
+  console.log('Demo data ready. Login with alexii_demo@example.test / DemoDiscord!2026');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => mongoose.disconnect());

@@ -1,0 +1,104 @@
+.scroller {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 0 20px;
+  color: #dbdee1;
+  scrollbar-width: thin;
+  scrollbar-color: #1a1b1e transparent;
+}
+.message {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  padding: 3px 48px 3px 16px;
+  margin-top: 13px;
+  line-height: 1.375;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.message:hover, .message:focus-within { background: #25272a; }
+.grouped { margin-top: 0; padding-top: 2px; padding-bottom: 2px; padding-left: 72px; }
+.avatarSlot { flex: 0 0 40px; width: 40px; padding-top: 1px; }
+.avatar, .avatarFallback {
+  display: flex;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  align-items: center;
+  justify-content: center;
+}
+.avatarFallback { color: #fff; background: #5865f2; font-size: 20px; font-weight: 600; }
+.body { min-width: 0; flex: 1; }
+.meta { display: flex; align-items: baseline; gap: 8px; min-height: 22px; }
+.author { color: #f2f3f5; font-weight: 500; }
+.meta time, .edited { color: #94969c; font-size: 11px; font-weight: 400; }
+.content { white-space: pre-wrap; color: #dbdee1; }
+.content a { color: #00a8fc; text-decoration: none; }
+.content a:hover { text-decoration: underline; }
+.content code { background: #2b2d31; padding: 1px 4px; border-radius: 3px; font-family: monospace; }
+.toolbar {
+  position: absolute;
+  display: none;
+  top: -13px;
+  right: 16px;
+  z-index: 2;
+  align-items: center;
+  background: #26282c;
+  border: 1px solid #1b1c1f;
+  border-radius: 6px;
+  box-shadow: 0 2px 5px #0003;
+  padding: 2px;
+}
+.message:hover .toolbar, .message:focus-within .toolbar, .toolbar:has(.popup) { display: flex; }
+.toolbar button, .reactions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: #b5bac1;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.toolbar > button { width: 28px; height: 28px; }
+.toolbar button:hover { background: #37393f; color: #f2f3f5; }
+.popup {
+  position: absolute;
+  top: 33px;
+  right: 0;
+  padding: 5px;
+  min-width: 155px;
+  background: #111214;
+  border-radius: 5px;
+  box-shadow: 0 4px 12px #0006;
+  z-index: 5;
+}
+.popup > button { width: 100%; padding: 7px; justify-content: flex-start; gap: 8px; font-size: 14px; }
+.popup .danger { color: #f23f43; }
+.emojiGrid { display: grid; grid-template-columns: repeat(6, 29px); gap: 2px; }
+.emojiGrid button { width: 29px; height: 29px; font-size: 18px; }
+.replyPreview { position: relative; display: flex; align-items: center; gap: 5px; color: #b5bac1; font-size: 12px; min-width: 0; margin: 0 0 5px; }
+.replyPreview > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.replyLine { position: absolute; width: 30px; height: 12px; border-left: 2px solid #4e5058; border-top: 2px solid #4e5058; border-top-left-radius: 6px; left: -36px; top: 7px; }
+.miniAvatar { width: 16px; height: 16px; border-radius: 50%; background: #5865f2; color: white; font-size: 10px; display: grid; place-items: center; }
+.attachments { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.attachment { max-width: min(420px, 100%); color: #00a8fc; }
+.attachment img { display: block; max-width: 100%; max-height: 300px; border-radius: 6px; }
+.reactions { display: flex; gap: 4px; margin-top: 4px; }
+.reactions button { background: #2b2d31; border: 1px solid #3f4147; padding: 2px 7px; border-radius: 8px; font-size: 12px; }
+.reactions button.reacted { background: #383b69; border-color: #5865f2; color: #fff; }
+.divider { display: flex; align-items: center; gap: 8px; color: #94969c; font-size: 12px; font-weight: 600; padding: 16px 16px 2px; }
+.divider::before, .divider::after { content: ''; height: 1px; background: #41434a; flex: 1; }
+.pinned { color: #b5bac1; display: inline-flex; align-self: center; }
+.pinned svg { width: 13px; height: 13px; }
+.load { display: block; margin: 0 auto 16px; background: #35373c; color: #dbdee1; border: none; border-radius: 4px; padding: 8px 12px; cursor: pointer; }
+@media (max-width: 600px) {
+  .message { gap: 10px; padding-left: 10px; padding-right: 10px; }
+  .grouped { padding-left: 60px; }
+  .toolbar { right: 6px; }
+}
+.popup { position: fixed; right: auto; z-index: 30; }
+.previewImage { display: block; max-width: min(380px, 100%); max-height: 260px; border-radius: 6px; margin-top: 6px; }

@@ -1,0 +1,53 @@
+.app { height: 100dvh; width: 100%; display: flex; flex-direction: column; background: #141516; color: #dbdee1; overflow: hidden; }
+.titlebar { height: 40px; flex: 0 0 40px; position: relative; display: flex; align-items: center; justify-content: center; color: #d6d8dc; background: #141516; user-select: none; z-index: 8; }
+.title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
+.title svg { width: 19px; height: 19px; color: #a8abb2; }
+.titleActions { position: absolute; right: 16px; display: flex; align-items: center; gap: 10px; }
+.titleActions > button, .mobileButton { border: 0; background: none; color: #a4a7ae; width: 24px; height: 28px; display: grid; place-items: center; padding: 0; }
+.titleActions > button:hover, .mobileButton:hover { color: #fff; }
+.accountMenu { position: absolute; top: 33px; right: 0; width: 245px; background: #111214; border: 1px solid #34363a; border-radius: 8px; padding: 8px; box-shadow: 0 8px 24px #0008; }
+.accountMenu strong { display: block; font-size: 12px; color: #aeb1b9; padding: 8px; text-transform: uppercase; }
+.accountMenu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px; background: none; color: #dbdee1; border: 0; border-radius: 4px; text-align: left; }
+.accountMenu button:hover { background: #34363b; color: white; }
+.workspace { display: flex; flex: 1 1 0; min-height: 0; overflow: hidden; background: #1b1d20; border-top: 1px solid #25272b; border-radius: 10px 10px 0 0; }
+.navWrap { flex: 0 0 var(--dm-sidebar-width, 303px); width: var(--dm-sidebar-width, 303px); min-height: 0; overflow: hidden; }
+.main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1 1 0; background: #1b1d20; border-left: 1px solid #27292c; }
+.chatBody { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.empty, .loading { display: flex; align-items: center; justify-content: center; color: #a9abb2; }
+.empty { flex: 1; min-height: 100px; }
+.loading { height: 100dvh; gap: 10px; background: #1b1d20; }
+.typing { height: 18px; padding-left: 18px; color: #b6b8be; font-size: 12px; }
+.voiceDock { flex: 0 0 auto; max-height: 45%; overflow: auto; }
+.overlay { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; background: #0009; padding: 20px; }
+.modal { position: relative; width: min(440px, 100%); padding: 24px; background: #24262a; color: #f2f3f5; border: 1px solid #393b41; border-radius: 12px; box-shadow: 0 12px 40px #0006; }
+.modal h2 { font-size: 22px; margin: 0 0 8px; }
+.modal p { color: #b5b7be; margin: 0 0 18px; line-height: 1.45; }
+.close { position: absolute; right: 14px; top: 14px; color: #aeb1b8; border: 0; background: none; }
+.choice { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 6px; background: #303238; color: #eee; padding: 13px; margin-top: 8px; text-align: left; }
+.choice:hover { background: #3b3e45; }
+.modal textarea { width: 100%; min-height: 100px; padding: 10px; background: #17181b; color: #eee; border: 1px solid #404249; border-radius: 6px; resize: vertical; }
+.modalActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.modalActions button, .primary, .danger { color: white; background: #383a40; padding: 9px 16px; border: 0; border-radius: 5px; }
+.modalActions .primary, .primary { background: #5865f2; }
+.modalActions .danger { background: #da373c; }
+.fullProfile { width: 324px; max-width: 100%; background: #242529; border-radius: 10px; padding-bottom: 12px; }
+.fullProfile > aside { width: auto; margin: 0; min-height: 360px; }
+.fullProfile > .primary { display: block; margin: 10px auto 0; }
+.toast { position: fixed; z-index: 80; bottom: 20px; right: 20px; display: flex; align-items: center; gap: 12px; max-width: 400px; background: #34363c; color: white; padding: 12px 14px; border: 1px solid #494c54; box-shadow: 0 6px 24px #0006; border-radius: 8px; }
+.toast button { background: none; border: 0; color: #ccc; padding: 0; }
+.backDemo { position: fixed; top: 18px; left: 18px; z-index: 10; background: #2d2f35; color: white; border: 0; border-radius: 6px; padding: 9px 12px; display: flex; align-items: center; gap: 6px; }
+.mobileButton { display: none; }
+@media (max-width: 900px) {
+  .app { --dm-sidebar-width: 240px; }
+}
+@media (max-width: 700px) {
+  .app { --dm-sidebar-width: 240px; }
+  .mobileButton { display: grid; position: absolute; left: 12px; }
+  .navWrap { display: none; }
+  .navOpen { display: block; position: absolute; top: 40px; bottom: 0; left: 56px; z-index: 15; box-shadow: 8px 0 20px #0006; }
+  .workspace { border-radius: 0; }
+  .titleActions { right: 8px; }
+}
+.stage { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #1b1d20; }
+.stageBody { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
+.stageBody .main { border-left: 0; }
