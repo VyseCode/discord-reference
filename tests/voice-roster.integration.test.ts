@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import mongoose from 'mongoose';
 import { io, type Socket } from 'socket.io-client';
-import { User, Guild, Channel, Role } from '../models';
+import { User, Guild, Channel, Role, Relationship } from '../models';
 import { signToken } from '../server/auth';
 
 const uri = process.env.REALTIME_TEST_MONGODB_URI;
@@ -108,11 +108,27 @@ test('voice roster respects guild and channel access and tracks live membership'
     await sleep(150);
     assert.equal(privateLeak, false);
     sockets[1].off('voice:roster', onRoster);
+    const nonFriendActivity = event(sockets[1], 'presence:update');
     const joined = event(sockets[1], 'voice:roster');
     assert.equal((await ack(sockets[0], 'voice:join', { channelId: generalId })).ok, true);
     const update = await joined;
     assert.equal(update.channelId, generalId);
     assert.equal(update.peers[0].userId, String(owner._id));
+    const hiddenActivity = await nonFriendActivity;
+    assert.equal(hiddenActivity.activity, null, 'shared server members who are not friends do not receive voice activity');
+    await Relationship.create({ userId: owner._id, recipientId: observer._id, type: 'friend' });
+    const friendActivity = event(sockets[2], 'presence:update');
+    const social = await fetch(url + '/internal/social', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+      body: JSON.stringify({ userIds: [String(owner._id), String(observer._id)] }),
+    });
+    assert.equal(social.status, 200);
+    const visibleActivity = await friendActivity;
+    assert.equal(visibleActivity.activity?.type, 'voice');
+    assert.equal(visibleActivity.activity?.guildId, guildId);
+    assert.equal(visibleActivity.activity?.channelId, generalId);
+    assert.equal(visibleActivity.activity?.channelName, general.name);
     const state = event(sockets[1], 'voice:roster');
     sockets[0].emit('voice:state', { muted: true });
     assert.equal((await state).peers[0].muted, true);
@@ -137,8 +153,10 @@ test('voice roster respects guild and channel access and tracks live membership'
     const reconnectWatch = await ack(sockets[2], 'voice:watch', { guildId });
     assert.equal(reconnectWatch.channels[generalId][0].userId, String(owner._id));
     const left = event(sockets[1], 'voice:roster');
+    const activityCleared = event(sockets[2], 'presence:update');
     sockets[0].emit('voice:leave');
     assert.deepEqual((await left).peers, []);
+    assert.equal((await activityCleared).activity, null, 'friends receive activity removal when the voice session ends');
     await Channel.updateOne({ _id: generalId }, {
       permissionOverwrites: [{ id: member._id, type: 'user', deny: ['view_channel'], allow: [] }],
     });

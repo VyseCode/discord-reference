@@ -54,7 +54,10 @@ export default function ConversationSidebar({user,dms,activeId,activePage,onSele
           className={styles.dm + (activeId === dm._id ? ' '+styles.selected : '')}
           aria-current={activeId === dm._id ? 'page' : undefined}
           onNavigate={event => { event.preventDefault(); onSelect(dm._id); }}>
-          <Avatar size={32} status user={other || { _id:dm._id, username:label, status:'offline' }}/><span className={styles.dmName}>{label}</span><UserBadge user={other}/>
+          <Avatar size={32} status user={other || { _id:dm._id, username:label, status:'offline' }} />
+          <span className={styles.dmInfo}><span className={styles.dmName}>{label}</span>
+            {other?.activity?.type === 'voice' && <small className={styles.voiceActivity}>In voice · {other.activity.channelName} · {other.activity.guildName}</small>}</span>
+          <UserBadge user={other}/>
         </Link>;
       })}</div>}
     </div>

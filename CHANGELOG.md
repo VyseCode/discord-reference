@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Show mutual server friends when they are in a voice channel.
+- Refresh voice activity when friendships change and clear it on leave.
+- Add join-voice actions from Friends, DM lists and profiles.
+- Keep activity private from non-friends and friends without access to that channel.
+
 ## 0.6.0
 
 - Show live voice-channel participants to authorized members before they join.
