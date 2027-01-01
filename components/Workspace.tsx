@@ -276,6 +276,7 @@ export default function Workspace() {
     setSocket(s);
     s.on('connect', () => { setConnection(true); void refresh().catch(() => {}); });
     s.on('social:update', () => { setMessageReload(n => n + 1); void refresh().catch(() => {}); });
+    s.on('guild:channels-updated', () => { void refresh().catch(() => {}); });
     s.on('disconnect', () => setConnection(false));
     s.on('connect_error', () => setConnection(false));
     const update = (m: Message) => {
@@ -418,6 +419,15 @@ export default function Workspace() {
   async function dialogDone(result?: { guildId?: string; channelId?: string }) {
     const data = await api<Bootstrap>('/bootstrap');
     setBoot(data); applyPreferences(data.user); setDialog(null);
+    if (dialog?.startsWith('edit-channel:')) {
+      // Editing a category or another channel should preserve the current view.
+      // If the open channel was deleted or became inaccessible, choose a safe view.
+      if (channelId && ![...data.channels, ...data.dms].some(c => c._id === channelId)) {
+        const next = data.channels.find(c => c.guildId === guildId && ['text', 'announcement', 'forum'].includes(c.type));
+        visit(guildId ? guildPath(guildId, next?._id) : homePath(), true);
+      }
+      return;
+    }
     if (result?.channelId) {
       const next = [...data.channels, ...data.dms].find(c => c._id === result.channelId);
       if (next?.type === 'category' && next.guildId) {
@@ -650,7 +660,8 @@ export default function Workspace() {
         {guild
           ? <ChannelSidebar guild={guild} channels={boot.channels} user={boot.user} activeId={channelId} onSelect={selectChannel}
               onVoice={id => call(id)} onSettings={() => setSettings(true)} onManage={openDialog} muted={muted} deafened={deafened}
-              onVoiceToggle={voiceToggle} voiceRoster={rosterUsers} voiceChannelId={voiceChannel} voiceDock={voiceDock}/>
+              onVoiceToggle={voiceToggle} voiceRoster={voiceRoster} voiceChannelId={voiceChannel} voiceDock={voiceDock}
+              onVoiceUser={u => { setProfile(u); setFullProfile(true); }}/>
           : <ConversationSidebar user={boot.user} dms={boot.dms} activePage={page} activeId={showChat ? channelId : null} onSelect={selectChannel}
               onNavigate={navigate} onNewDM={() => openDialog('new-dm')} onSettings={() => setSettings(true)} onVoiceToggle={voiceToggle}
               muted={muted} deafened={deafened} voiceDock={voiceDock}/>}
@@ -708,7 +719,7 @@ export default function Workspace() {
       onAccount={() => { setSettings(false); void signOut(); }} onUpdated={async user => {
       setBoot(current => current && ({ ...current, user })); applyPreferences(user);
     }}/>}
-    <ActionDialogs action={dialog} guild={guild} channel={dialogChannel} onClose={() => setDialog(null)} onDone={dialogDone}/>
+    <ActionDialogs action={dialog} guild={guild} channel={dialogChannel} channels={boot.channels} onClose={() => setDialog(null)} onDone={dialogDone}/>
     {addServer && <div className={styles.overlay} onMouseDown={e => { if (e.target === e.currentTarget) setAddServer(false); }}>
       <div className={styles.modal} role="dialog" aria-modal="true" aria-label="Add a server">
         <button className={styles.close} aria-label="Close" onClick={() => setAddServer(false)}><X size={20}/></button>

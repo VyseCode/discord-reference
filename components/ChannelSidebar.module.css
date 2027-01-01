@@ -78,10 +78,10 @@
   align-items: center;
   gap: 2px;
   padding: 2px 0;
-  text-transform: uppercase;
-  font-size: 11px !important;
-  font-weight: 700 !important;
-  letter-spacing: .025em;
+  text-transform: none;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: normal;
 }
 .categoryToggle:hover, .add:hover { color: #e4e5e8; }
 .add { display: grid; place-items: center; padding: 2px; }
@@ -149,7 +149,7 @@
   font-weight: 500;
 }
 .voiceMember:hover { background: #24262a; color: #e2e3e7; }
-.voiceMember > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voiceMemberName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .voiceAvatar, .voiceInitials { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; }
 .voiceAvatar { object-fit: cover; }
 .voiceInitials { display: grid; place-items: center; background: #5865f2; color: white; font-size: 10px; font-weight: 650; }
@@ -161,3 +161,6 @@
   :global(html[data-theme="system"]) .voiceMember:hover { background: #d9dde2; color: #25272b; }
   :global(html[data-theme="system"]) .channelRow.voiceConnected .channelButton svg { color: #16834d; }
 }
+
+.voiceMemberFlags { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.voiceMemberFlags span { display: inline-flex; }

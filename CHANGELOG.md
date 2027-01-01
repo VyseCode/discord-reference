@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Show live voice-channel participants to authorized members before they join.
+- Group uncategorized text and voice channels in the sidebar while preserving custom categories.
+- Improve category placement, ordering, permission synchronization and live sidebar updates.
+- Add regression coverage for category access and multi-viewer voice rosters.
+
 ## 0.5.0
 
 - Add a full-size voice stage with live participant tiles and speaking indicators.

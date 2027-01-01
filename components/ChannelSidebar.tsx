@@ -2,8 +2,9 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, Hash, Headphones, LogOut, Megaphone, MessagesSquare, Mic, MicOff, MoreHorizontal, Plus, Settings, Shield, UserPlus, Volume2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Hash, HeadphoneOff, Headphones, LogOut, MonitorUp, Megaphone, MessagesSquare, Mic, MicOff, MoreHorizontal, Plus, Settings, Shield, UserPlus, Video, Volume2, X } from 'lucide-react';
 import type { Channel, Guild, User } from '../lib/types';
+import type { VoiceRoster } from '../lib/voice-roster';
 import { guildPath } from '../lib/navigation';
 import styles from './ChannelSidebar.module.css';
 
@@ -21,7 +22,8 @@ type Props = {
   muted: boolean;
   deafened: boolean;
   onVoiceToggle: (kind: string) => void;
-  voiceRoster?: Record<string, User[]>;
+  voiceRoster?: VoiceRoster;
+  onVoiceUser?: (user: User) => void;
   voiceChannelId?: string | null;
   voiceDock?: ReactNode;
 };
@@ -30,10 +32,27 @@ function initials(name: string) {
   return name.split(/[\s_-]+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join('') || '?';
 }
 
-export default function ChannelSidebar({ guild, channels, user, activeId, onSelect, onVoice, onSettings, onManage, muted, deafened, onVoiceToggle, voiceRoster, voiceChannelId, voiceDock }: Props) {
+export default function ChannelSidebar({ guild, channels, user, activeId, onSelect, onVoice, onSettings, onManage, muted, deafened, onVoiceToggle, voiceRoster, voiceChannelId, voiceDock, onVoiceUser }: Props) {
   const [menu, setMenu] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem('channel-groups:' + user._id + ':' + guild._id) || '{}');
+      setCollapsed(stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, boolean> : {});
+    } catch { setCollapsed({}); }
+  }, [guild._id, user._id]);
+  function toggleGroup(id: string) {
+    setCollapsed(old => {
+      const next = { ...old, [id]: !old[id] };
+      try { localStorage.setItem('channel-groups:' + user._id + ':' + guild._id, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }
+  const owner = String(guild.ownerId) === String(user._id);
+  const permitted = (permission: string) => owner || !!guild.permissions?.some(p => p === 'administrator' || p === permission);
+  const canCreate = permitted('manage_channels');
+  const canEdit = (channel: Channel) => channel.canManage ?? canCreate;
 
   useEffect(() => {
     if (!menu) return;
@@ -78,16 +97,23 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
         }} title={channel.name} aria-current={selected ? 'page' : undefined}>
         {icon}<span>{channel.name}</span>
       </Link>
-      <button className={styles.channelMore} onClick={() => manage(`edit-channel:${channel._id}`)} title="Edit channel" aria-label={`Edit ${channel.name}`}><MoreHorizontal size={16} /></button>
+      {canEdit(channel as Channel) && <button className={styles.channelMore} onClick={() => manage(`edit-channel:${channel._id}`)} title="Edit channel" aria-label={`Edit ${channel.name}`}><MoreHorizontal size={16} /></button>}
       </div>
       {participants.length > 0 && <div className={styles.voiceMembers} aria-label={`Participants in ${channel.name}`}>
-        {Array.from(new Map(participants.map(member => [member._id, member])).values()).map(member =>
-          <div key={member._id} className={styles.voiceMember} title={member.displayName || member.username}>
-            {member.avatar
-              ? <img className={styles.voiceAvatar} src={member.avatar} alt="" />
-              : <span className={styles.voiceInitials} aria-hidden="true">{initials(member.displayName || member.username)}</span>}
-            <span>{member.displayName || member.username}</span>
-          </div>
+        {Array.from(new Map(participants.map(member => [member.userId, member])).values()).map(member =>
+          <button key={member.userId} className={styles.voiceMember} title={member.user?.displayName || member.user?.username || 'Voice participant'}
+            onClick={() => member.user && onVoiceUser?.(member.user)} disabled={!member.user || !onVoiceUser}>
+            {member.user?.avatar
+              ? <img className={styles.voiceAvatar} src={member.user.avatar} alt="" />
+              : <span className={styles.voiceInitials} aria-hidden="true">{initials(member.user?.displayName || member.user?.username || '?')}</span>}
+            <span className={styles.voiceMemberName}>{member.user?.displayName || member.user?.username || 'Voice participant'}</span>
+            <span className={styles.voiceMemberFlags}>
+              {member.muted && <span title="Microphone muted"><MicOff size={13}/></span>}
+              {member.deafened && <span title="Deafened"><HeadphoneOff size={13}/></span>}
+              {member.video && <span title="Camera on"><Video size={13}/></span>}
+              {member.screenSharing && <span title="Sharing screen"><MonitorUp size={13}/></span>}
+            </span>
+          </button>
         )}
       </div>}
     </Fragment>;
@@ -98,14 +124,14 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
     const children = list.filter(channel => String(channel.parentId) === String(category._id) && channel.type !== 'category');
     return <section className={styles.category} key={category._id}>
       <div className={styles.categoryHeading}>
-        <button className={styles.categoryToggle} onClick={() => setCollapsed(old => ({ ...old, [category._id]: !old[category._id] }))}
+        <button className={styles.categoryToggle} onClick={() => toggleGroup(category._id)}
           aria-expanded={!closed}>
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />} <span>{category.name}</span>
         </button>
         <div className={styles.categoryActions}>
-        <button className={styles.categoryEdit} onClick={() => manage(`edit-channel:${category._id}`)} title="Edit category" aria-label={`Edit ${category.name}`}><MoreHorizontal size={15} /></button>
-        <button className={styles.add} onClick={() => manage(`create-channel:text:${category._id}`)} title={`Create channel in ${category.name}`}
-          aria-label={`Create channel in ${category.name}`}><Plus size={17} /></button>
+        {canEdit(category as Channel) && <button className={styles.categoryEdit} onClick={() => manage(`edit-channel:${category._id}`)} title="Edit category" aria-label={`Edit ${category.name}`}><MoreHorizontal size={15} /></button>}
+        {canEdit(category as Channel) && canCreate && <button className={styles.add} onClick={() => manage(`create-channel:text:${category._id}`)} title={`Create channel in ${category.name}`}
+          aria-label={`Create channel in ${category.name}`}><Plus size={17} /></button>}
         </div>
       </div>
       {!closed && children.map(renderChannel)}
@@ -119,19 +145,34 @@ export default function ChannelSidebar({ guild, channels, user, activeId, onSele
           <span>{guild.name}</span>{menu ? <X size={18} /> : <ChevronDown size={20} />}
         </button>
         {menu && <div className={styles.menu} role="menu">
-          <button className={styles.invite} role="menuitem" onClick={() => manage('invite')}>Invite People <UserPlus size={16} /></button>
+          {permitted('create_invites') && <button className={styles.invite} role="menuitem" onClick={() => manage('invite')}>Invite People <UserPlus size={16} /></button>}
           <div className={styles.separator} />
-          <button role="menuitem" onClick={() => manage('settings')}>Server Settings <Settings size={16} /></button>
-          <button role="menuitem" onClick={() => manage('moderation')}>Moderation <Shield size={16} /></button>
-          <button role="menuitem" onClick={() => manage('create-channel:text')}>Create Channel <Plus size={16} /></button>
-          <button role="menuitem" onClick={() => manage('create-channel:category')}>Create Category <Plus size={16} /></button>
+          {permitted('manage_guild') && <button role="menuitem" onClick={() => manage('settings')}>Server Settings <Settings size={16} /></button>}
+          {(permitted('kick_members') || permitted('ban_members') || permitted('manage_messages')) && <button role="menuitem" onClick={() => manage('moderation')}>Moderation <Shield size={16} /></button>}
+          {canCreate && <><button role="menuitem" onClick={() => manage('create-channel:text')}>Create Channel <Plus size={16} /></button>
+          <button role="menuitem" onClick={() => manage('create-channel:category')}>Create Category <Plus size={16} /></button></>}
           <div className={styles.separator} />
-          <button className={styles.danger} role="menuitem" onClick={() => manage('leave')}>Leave Server <LogOut size={16} /></button>
+          {!owner && <button className={styles.danger} role="menuitem" onClick={() => manage('leave')}>Leave Server <LogOut size={16} /></button>}
         </div>}
       </div>
       <div className={styles.channelList}>
-        {topLevel.length ? topLevel.map(channel => channel.type === 'category' ? renderCategory(channel) : renderChannel(channel))
-          : <button className={styles.emptyCreate} onClick={() => manage('create-channel:text')}><Plus size={16} /> Create a channel</button>}
+        {topLevel.length ? <>
+          {(['text', 'voice'] as const).map(kind => {
+            const children = topLevel.filter(channel => channel.type !== 'category' && (kind === 'voice' ? channel.type === 'voice' : channel.type !== 'voice'));
+            if (!children.length) return null;
+            const key = 'legacy-' + kind;
+            return <section className={styles.category} key={key}>
+              <div className={styles.categoryHeading}><button className={styles.categoryToggle} onClick={() => toggleGroup(key)} aria-expanded={!collapsed[key]}>
+                {collapsed[key] ? <ChevronRight size={13} /> : <ChevronDown size={13} />} <span>{kind === 'text' ? 'Text Channels' : 'Voice Channels'}</span>
+              </button>
+              {canCreate && <button className={styles.add} title={`Create ${kind} channel`} aria-label={`Create ${kind} channel`}
+                onClick={() => manage('create-channel:' + kind)}><Plus size={16}/></button>}
+              </div>
+              {!collapsed[key] && children.map(renderChannel)}
+            </section>;
+          })}
+          {topLevel.filter(channel => channel.type === 'category').map(renderCategory)}
+        </> : canCreate ? <button className={styles.emptyCreate} onClick={() => manage('create-channel:text')}><Plus size={16} /> Create a channel</button> : null}
       </div>
       {voiceDock}
       <div className={styles.userPanel}>

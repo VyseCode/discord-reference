@@ -57,6 +57,16 @@ Settings, search, pins and the inbox panel open over the current view. The inbox
 
 See [navigation design](docs/NAVIGATION.md) for the route and overlay decisions.
 
+## Channel organization
+
+The server sidebar groups uncategorized text, announcement and forum channels under **Text Channels**, and voice channels under **Voice Channels**. Custom categories retain their own mixed channel lists. Use the category menu or plus button to create and organize channels, and channel settings to move them or adjust their order.
+
+Synced channels use their category's permission overrides. Custom permissions remain independent. Existing uncategorized records are unchanged. Older child channels without explicit overrides inherit their category permissions, so review private categories after upgrading.
+
+Voice participants are shown under their channel to members who can view that channel, including people who have not joined voice. The list updates as people join or leave.
+
+See [Discord's category guide](https://support.discord.com/hc/en-us/articles/115001580171-Channel-Categories-101) and [voice-channel guide](https://support.discord.com/hc/en-us/articles/19583625604887-Voice-Channels-FAQs) for the interaction patterns used as reference.
+
 ## Voice stage
 
 Select a voice channel and choose **Join Voice** if you opened its URL directly. The stage shows connected participants and their camera or screen-share tiles. Use **Pin to focus** for a larger tile, **Fullscreen** to fill the browser display, or **Pop out voice stage** for a separate window. Minimize the stage to browse other channels while staying connected, then reopen it from the voice dock.

@@ -27,6 +27,16 @@ function event(socket: Socket, name: string) {
     socket.once(name, listener);
   });
 }
+function rosterEvent(socket: Socket, channelId: string, matches: (peers: any[]) => boolean) {
+  return new Promise<any>((resolve, reject) => {
+    const timer = setTimeout(() => { socket.off('voice:roster', listener); reject(new Error('Timeout: matching voice roster')); }, 5000);
+    const listener = (value: any) => {
+      if (value.channelId !== channelId || !matches(value.peers)) return;
+      clearTimeout(timer); socket.off('voice:roster', listener); resolve(value);
+    };
+    socket.on('voice:roster', listener);
+  });
+}
 function ack(socket: Socket, name: string, data: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
     socket.timeout(5000).emit(name, data, (error: Error | null, result: unknown) => error ? reject(error) : resolve(result));
@@ -59,16 +69,18 @@ test('voice roster respects guild and channel access and tracks live membership'
     }
     assert.ok(ready, 'server ready');
     await mongoose.connect(dbUri);
-    const [owner, member, outsider] = await User.insertMany(['owner', 'member', 'outsider'].map(username => ({
+    const [owner, member, observer, outsider] = await User.insertMany(['owner', 'member', 'observer', 'outsider'].map(username => ({
       username, email: username + '@example.test', passwordHash: 'secret-hash',
     })));
-    const guild: any = await Guild.create({ name: 'Voice test', ownerId: owner._id, memberIds: [owner._id, member._id] });
+    const guild: any = await Guild.create({ name: 'Voice test', ownerId: owner._id, memberIds: [owner._id, member._id, observer._id] });
     const role: any = await Role.create({ guildId: guild._id, name: '@everyone', permissions: ['view_channel', 'connect', 'speak'] });
     await Guild.updateOne({ _id: guild._id }, { defaultRoleId: role._id });
     const general: any = await Channel.create({ guildId: guild._id, type: 'voice', name: 'General' });
+    const privateCategory: any = await Channel.create({ guildId: guild._id, type: 'category', name: 'Private category',
+      permissionOverwrites: [member, observer].map(user => ({ id: user._id, type: 'user', deny: ['view_channel'], allow: [] })) });
     const privateChannel: any = await Channel.create({ guildId: guild._id, type: 'voice', name: 'Private',
-      permissionOverwrites: [{ id: member._id, type: 'user', deny: ['view_channel'], allow: [] }] });
-    for (const user of [owner, member, outsider]) {
+      parentId: privateCategory._id, permissionsSynced: true });
+    for (const user of [owner, member, observer, outsider]) {
       const socket = io(url, { autoConnect: false, forceNew: true, transports: ['websocket'],
         extraHeaders: { Cookie: 'session=' + signToken(String(user._id)) } });
       sockets.push(socket);
@@ -82,7 +94,7 @@ test('voice roster respects guild and channel access and tracks live membership'
     assert.deepEqual(Object.keys(ownerWatch.channels).sort(), [generalId, privateId].sort());
     assert.equal(memberWatch.ok, true);
     assert.deepEqual(Object.keys(memberWatch.channels), [generalId]);
-    assert.equal((await ack(sockets[2], 'voice:watch', { guildId })).ok, false);
+    assert.equal((await ack(sockets[3], 'voice:watch', { guildId })).ok, false);
     let privateLeak = false;
     const onRoster = (v: any) => { if (v.channelId === privateId) privateLeak = true; };
     sockets[1].on('voice:roster', onRoster);
@@ -106,6 +118,24 @@ test('voice roster respects guild and channel access and tracks live membership'
     assert.equal((await state).peers[0].muted, true);
     const initial = await ack(sockets[1], 'voice:watch', { guildId });
     assert.equal(initial.channels[generalId][0].muted, true);
+    // An observer who has not joined voice sees people already connected.
+    // Subsequent joins and leaves reach both observers without joining voice.
+    const lateWatch = await ack(sockets[2], 'voice:watch', { guildId });
+    assert.equal(lateWatch.channels[generalId][0].userId, String(owner._id));
+    const bothMember = rosterEvent(sockets[1], generalId, peers => peers.length === 2);
+    const bothObserver = rosterEvent(sockets[2], generalId, peers => peers.length === 2);
+    assert.equal((await ack(sockets[1], 'voice:join', { channelId: generalId })).ok, true);
+    assert.equal((await bothMember).peers.length, 2);
+    assert.deepEqual(new Set((await bothObserver).peers.map((p: any) => p.userId)), new Set([String(owner._id), String(member._id)]));
+    const memberLeft = rosterEvent(sockets[2], generalId, peers => peers.length === 1 && peers[0].userId === String(owner._id));
+    sockets[1].emit('voice:leave');
+    await memberLeft;
+    // A fresh socket must receive the existing roster without a join event.
+    sockets[2].disconnect();
+    const reconnected = event(sockets[2], 'connect');
+    sockets[2].connect(); await reconnected;
+    const reconnectWatch = await ack(sockets[2], 'voice:watch', { guildId });
+    assert.equal(reconnectWatch.channels[generalId][0].userId, String(owner._id));
     const left = event(sockets[1], 'voice:roster');
     sockets[0].emit('voice:leave');
     assert.deepEqual((await left).peers, []);
@@ -113,15 +143,34 @@ test('voice roster respects guild and channel access and tracks live membership'
       permissionOverwrites: [{ id: member._id, type: 'user', deny: ['view_channel'], allow: [] }],
     });
     const reset = event(sockets[1], 'voice:roster-reset');
+    const firstChannelsChanged = event(sockets[1], 'guild:channels-updated');
     const response = await fetch(url + '/internal/revalidate', { method: 'POST',
       headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' }, body: JSON.stringify({ guildId }) });
     assert.equal(response.status, 200);
     assert.deepEqual((await reset).channels, {});
+    assert.deepEqual(await firstChannelsChanged, { guildId });
+    // Category permission changes propagate to synced voice-channel rosters.
+    const categoryReset = event(sockets[1], 'voice:roster-reset');
+    const memberChannelsChanged = event(sockets[1], 'guild:channels-updated');
+    const observerChannelsChanged = event(sockets[2], 'guild:channels-updated');
+    let outsiderNotified = false;
+    sockets[3].on('guild:channels-updated', () => { outsiderNotified = true; });
+    await Channel.updateOne({ _id: privateCategory._id }, { permissionOverwrites: [] });
+    await fetch(url + '/internal/revalidate', { method: 'POST',
+      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' }, body: JSON.stringify({ guildId }) });
+    assert.deepEqual(Object.keys((await categoryReset).channels), [privateId]);
+    assert.deepEqual(await memberChannelsChanged, { guildId });
+    assert.deepEqual(await observerChannelsChanged, { guildId });
+    assert.equal(outsiderNotified, false);
     const ended = event(sockets[1], 'voice:watch-ended');
+    let revokedNotified = false;
+    sockets[1].on('guild:channels-updated', () => { revokedNotified = true; });
     await Guild.updateOne({ _id: guildId }, { $pull: { memberIds: member._id } });
     await fetch(url + '/internal/revalidate', { method: 'POST',
       headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' }, body: JSON.stringify({ guildId }) });
     assert.equal((await ended).guildId, guildId);
+    await sleep(150);
+    assert.equal(revokedNotified, false);
   } catch (error) {
     throw new Error(String(error) + '\nRealtime logs: ' + logs);
   } finally {

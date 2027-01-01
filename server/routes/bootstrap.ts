@@ -1,6 +1,7 @@
 import { Channel, Guild, ReadState, Relationship, Role, User } from '../../models';
 import { connectDB } from '../db';
 import { requireUser, json } from '../http';
+import { canAccessChannel, channelCategoryMap, effectiveChannel, guildPermissions } from './guilds';
 
 // Profiles sent to other members must never contain credentials or email addresses.
 function publicProfile(user: any) {
@@ -18,32 +19,6 @@ function id(value: any): string {
   return String(value?._id ?? value);
 }
 
-
-// Evaluate channel visibility using the same precedence as requireChannelAccess.
-// Load roles once per bootstrap rather than issuing queries for each channel.
-function canViewChannel(channel: any, guild: any, roles: any[], userId: string): boolean {
-  if (id(guild.ownerId) === userId) return true;
-  const everyone = roles.find(role => role.name === '@everyone' || id(role._id) === id(guild.defaultRoleId));
-  const assigned = roles.filter(role => (role.memberIds ?? []).some((member: any) => id(member) === userId));
-  const permissions = new Set<string>();
-  for (const role of new Set([...(everyone ? [everyone] : []), ...assigned])) {
-    for (const permission of role.permissions ?? []) permissions.add(permission);
-  }
-  if (permissions.has('administrator')) return true;
-  const overrides: any[] = channel.permissionOverwrites ?? [];
-  const apply = (rule: any) => {
-    for (const permission of rule.deny ?? []) permissions.delete(permission);
-    for (const permission of rule.allow ?? []) permissions.add(permission);
-  };
-  const global = overrides.find(rule => everyone && id(rule.id) === id(everyone._id));
-  if (global) apply(global);
-  const roleRules = overrides.filter(rule => assigned.some(role => id(rule.id) === id(role._id))
-    && (!everyone || id(rule.id) !== id(everyone._id)));
-  for (const rule of roleRules) for (const permission of rule.deny ?? []) permissions.delete(permission);
-  for (const rule of roleRules) for (const permission of rule.allow ?? []) permissions.add(permission);
-  for (const rule of overrides.filter(rule => id(rule.id) === userId)) apply(rule);
-  return permissions.has('view_channel');
-}
 
 export async function handle(request: Request, path: string[]): Promise<Response | null> {
   if (path.length !== 1 || path[0] !== 'bootstrap' || request.method !== 'GET') return null;
@@ -70,11 +45,23 @@ export async function handle(request: Request, path: string[]): Promise<Response
     list.push(role);
     rolesByGuild.set(guildId, list);
   }
-  const channels = (allChannels as any[]).filter(channel => {
+  const categories = channelCategoryMap(allChannels as any[]);
+  const channels = (allChannels as any[]).flatMap(channel => {
     const guildId = id(channel.guildId);
     const guild = guildById.get(guildId);
-    return guild && canViewChannel(channel, guild, rolesByGuild.get(guildId) ?? [], userId);
+    const guildRoles = rolesByGuild.get(guildId) ?? [];
+    const effective = effectiveChannel(channel, categories);
+    if (!guild || !canAccessChannel(effective, guild, guildRoles, userId)) return [];
+    // Return effective overrides to the editor, without exposing internal
+    // authorization markers used by the resolver.
+    return [{ ...channel, permissionsSynced: effective.permissionsSynced,
+      permissionOverwrites: effective.permissionOverwrites,
+      canManage: canAccessChannel(effective, guild, guildRoles, userId, 'manage_channels'),
+      canManagePermissions: canAccessChannel(effective, guild, guildRoles, userId, 'manage_roles') }];
   });
+  const visibleGuilds = (guilds as any[]).map(guild => ({
+    ...guild, permissions: [...guildPermissions(guild, rolesByGuild.get(id(guild)) ?? [], userId)]
+  }));
 
   const profileIds = new Set<string>();
   for (const relation of relationships as any[]) {
@@ -106,7 +93,7 @@ export async function handle(request: Request, path: string[]): Promise<Response
   const visibleChannelIds = new Set([...channels, ...dms].map((channel: any) => id(channel)));
   return json({
     user: ownProfile(user),
-    guilds,
+    guilds: visibleGuilds,
     channels,
     dms: (dms as any[]).map(dm => ({
       ...dm,
